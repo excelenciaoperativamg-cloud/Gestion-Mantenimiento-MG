@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { fetchAllCatalogsFromServer } from './_lib/googleSheetsServer';
+import { fetchAllCatalogsFromServer } from './_lib/googleSheetsServer.js';
 
 type ApiResponse = ServerResponse & {
   status: (code: number) => ApiResponse;
@@ -33,7 +33,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     // Cache at Vercel Edge briefly so refreshes stay fast and avoid Google quota spikes
     return sendJson(res, 200, payload, 's-maxage=60, stale-while-revalidate=300');
   } catch (err) {
-    console.error('Error fetching catalogs:', err instanceof Error ? err.message : 'unknown');
+    const detail = err instanceof Error ? err.message : 'No se pudieron consultar los catálogos desde Google Sheets.';
+    console.error('Error fetching catalogs:', detail);
     return sendJson(
       res,
       502,
@@ -46,7 +47,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         procesos: [],
         equipos: [],
         dias: {},
-        message: 'No se pudieron consultar los catálogos desde Google Sheets.'
+        message: detail
       },
       'no-store'
     );

@@ -65,6 +65,7 @@ export async function syncCatalogsFromServerApi(): Promise<CatalogSyncResult> {
     const data = (await res.json()) as CatalogApiResponse;
 
     if (!res.ok || !data.configured) {
+      const apiError = (data as unknown as { error?: string }).error;
       return {
         ok: false,
         source: data.source || 'none',
@@ -75,7 +76,8 @@ export async function syncCatalogsFromServerApi(): Promise<CatalogSyncResult> {
         equiposCount: 0,
         message:
           data.message ||
-          'Configura GOOGLE_SHEETS_SPREADSHEET_ID (y cuenta de servicio) en Vercel para actualizar catálogos automáticamente.'
+          apiError ||
+          'Configura GOOGLE_APPS_SCRIPT_URL en Vercel (Settings -> Environment Variables) y realiza Redeploy para actualizar catálogos automáticamente.'
       };
     }
 

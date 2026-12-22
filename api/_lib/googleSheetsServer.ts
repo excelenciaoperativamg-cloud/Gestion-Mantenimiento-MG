@@ -60,8 +60,14 @@ export function getValidatedSpreadsheetId(): string | null {
 }
 
 export function getValidatedAppsScriptUrl(): string | null {
-  const raw = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+  let raw = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
   if (!raw) return null;
+  if (
+    (raw.startsWith('"') && raw.endsWith('"')) ||
+    (raw.startsWith("'") && raw.endsWith("'"))
+  ) {
+    raw = raw.slice(1, -1).trim();
+  }
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== 'https:') return null;
@@ -71,7 +77,9 @@ export function getValidatedAppsScriptUrl(): string | null {
     ) {
       return null;
     }
-    if (!parsed.pathname.startsWith('/macros/s/')) return null;
+    const isStandardPath = parsed.pathname.startsWith('/macros/s/');
+    const isWorkspacePath = parsed.pathname.startsWith('/a/macros/');
+    if (!isStandardPath && !isWorkspacePath) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -515,28 +523,64 @@ export async function fetchAllCatalogsFromServer(): Promise<CatalogPayload> {
       throw new Error('URL de Google Apps Script inválida.');
     }
     const secret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
-    const res = await fetch(scriptUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        action: 'catalogs',
-        ...(secret ? { token: secret } : {})
-      }),
-      redirect: 'follow'
-    });
-    if (!res.ok) {
-      throw new Error(`Apps Script respondió con estado ${res.status}.`);
-    }
-    const data = (await res.json()) as {
-      ok?: boolean;
-      error?: string;
-      updatedAt?: string;
-      articulos?: ArticuloItem[];
-      centrosCostos?: string[];
-      procesos?: string[];
-      equipos?: EquipoMantenimiento[];
-      dias?: Record<string, number>;
+
+    const parseScriptResponse = async (res: Response) => {
+      const contentType = res.headers.get('content-type') || '';
+      const rawText = await res.text();
+      if (!res.ok) {
+        throw new Error(`Apps Script respondió con estado ${res.status}.`);
+      }
+      const trimmed = rawText.trim();
+      if (
+        contentType.includes('text/html') ||
+        trimmed.startsWith('<!DOCTYPE') ||
+        trimmed.startsWith('<html')
+      ) {
+        throw new Error(
+          'El Apps Script devolvió HTML en lugar de JSON. Verifica que en Google Sheets esté implementado con "Quién tiene acceso: Cualquier persona" y usa la URL terminada en /exec.'
+        );
+      }
+      try {
+        return JSON.parse(trimmed) as {
+          ok?: boolean;
+          error?: string;
+          updatedAt?: string;
+          articulos?: ArticuloItem[];
+          centrosCostos?: string[];
+          procesos?: string[];
+          equipos?: EquipoMantenimiento[];
+          dias?: Record<string, number>;
+        };
+      } catch {
+        throw new Error('El Apps Script no devolvió una respuesta JSON válida.');
+      }
     };
+
+    let data: Awaited<ReturnType<typeof parseScriptResponse>>;
+    try {
+      const postRes = await fetch(scriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
+        body: JSON.stringify({
+          action: 'catalogs',
+          ...(secret ? { token: secret } : {})
+        }),
+        redirect: 'follow'
+      });
+      data = await parseScriptResponse(postRes);
+    } catch (postErr) {
+      // Fallback to GET only when no secret is configured (so tokens never enter URLs)
+      if (secret) throw postErr;
+      const getUrl = new URL(scriptUrl);
+      getUrl.searchParams.set('action', 'catalogs');
+      const getRes = await fetch(getUrl.toString(), {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        redirect: 'follow'
+      });
+      data = await parseScriptResponse(getRes);
+    }
+
     if (!data.ok) {
       throw new Error(data.error || 'Google Apps Script no autorizó la consulta de catálogos.');
     }
@@ -552,8 +596,12 @@ export async function fetchAllCatalogsFromServer(): Promise<CatalogPayload> {
     };
   }
 
+  const rawScriptEnv = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
   const spreadsheetId = getValidatedSpreadsheetId();
   if (!spreadsheetId || mode === 'none') {
+    const message = rawScriptEnv
+      ? 'La variable GOOGLE_APPS_SCRIPT_URL no tiene un formato válido. Debe empezar por https://script.google.com/macros/s/ (o /a/macros/) y terminar en /exec.'
+      : 'Falta configurar GOOGLE_APPS_SCRIPT_URL en Vercel (Settings -> Environment Variables) y hacer Redeploy.';
     return {
       configured: false,
       source: 'none',
@@ -563,8 +611,7 @@ export async function fetchAllCatalogsFromServer(): Promise<CatalogPayload> {
       procesos: [],
       equipos: [],
       dias: {},
-      message:
-        'Falta configurar GOOGLE_APPS_SCRIPT_URL o GOOGLE_SHEETS_SPREADSHEET_ID en las variables de entorno de Vercel.'
+      message
     };
   }
 

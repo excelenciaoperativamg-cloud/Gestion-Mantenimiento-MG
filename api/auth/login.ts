@@ -7,7 +7,7 @@ import {
   fetchPasswordSheetUsersServer,
   constantTimeEquals,
   type PublicUserRecord
-} from '../_lib/googleSheetsServer';
+} from '../_lib/googleSheetsServer.js';
 
 const MAX_BODY_BYTES = 4096;
 
