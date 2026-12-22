@@ -31,10 +31,12 @@ interface SalidasMttoViewProps {
   salidas: SalidaMtto[];
   currentUser: UserCredential;
   isSyncing: boolean;
+  isRefreshingCatalogs: boolean;
+  catalogVersion: number;
   onSaveSalida: (salida: SalidaMtto) => Promise<void>;
   onUpdateSalidaEstado: (salida: SalidaMtto, newEstado: string) => Promise<void>;
   onDeleteSalida: (idSalidas: string) => Promise<void>;
-  onTriggerSync: () => void;
+  onRefreshCatalogs: () => void;
 }
 
 const WEEKDAY_NAMES_ES = [
@@ -120,10 +122,12 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
   salidas,
   currentUser,
   isSyncing,
+  isRefreshingCatalogs,
+  catalogVersion,
   onSaveSalida,
   onUpdateSalidaEstado,
   onDeleteSalida,
-  onTriggerSync
+  onRefreshCatalogs
 }) => {
   // Reference catalogs
   const [supervisores, setSupervisores] = useState<string[]>([]);
@@ -172,7 +176,7 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
 
   useEffect(() => {
     loadCatalogs();
-  }, [salidas.length, isSyncing]);
+  }, [salidas.length, isSyncing, catalogVersion]);
 
   const handleCodigoChange = (newCodigo: string) => {
     setCodigo(newCodigo);
@@ -336,12 +340,12 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={onTriggerSync}
-          disabled={isSyncing}
+          onClick={onRefreshCatalogs}
+          disabled={isRefreshingCatalogs || isSyncing}
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
         >
-          <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
-          <span>{isSyncing ? 'Sincronizando...' : 'Actualizar catálogos'}</span>
+          <RefreshCw className={`w-4 h-4 ${isRefreshingCatalogs || isSyncing ? 'animate-spin' : ''}`} />
+          <span>{isRefreshingCatalogs || isSyncing ? 'Actualizando...' : 'Actualizar catálogos'}</span>
         </button>
       </div>
 

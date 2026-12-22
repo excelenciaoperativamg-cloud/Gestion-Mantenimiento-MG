@@ -51,6 +51,7 @@ import {
   pushTaskToSheet,
   pushSalidaToSheet
 } from './services/googleSheets';
+import { syncCatalogsFromServerApi } from './services/catalogSync';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -117,6 +118,8 @@ export default function App() {
   const [spreadsheetInfo, setSpreadsheetInfo] = useState<GoogleSheetFileInfo | null>(null);
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [permissionsMap, setPermissionsMap] = useState<UserPermissionsMap>({});
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [isRefreshingCatalogs, setIsRefreshingCatalogs] = useState(false);
 
   const isAdmin = useMemo(() => checkIsAdmin(currentUser), [currentUser]);
   const effectivePermissions = useMemo(
@@ -283,6 +286,87 @@ export default function App() {
     [salidas]
   );
   const totalPendingCount = pendingTasks.length + pendingSalidas.length;
+
+  // Automatic, email-free catalog refresh (Artículos, Centro Costos, Procesos, Equipos, Días)
+  const handleRefreshCatalogs = useCallback(
+    async (interactive: boolean = false) => {
+      if (!isOnline) {
+        if (interactive) {
+          setToastMessage('Sin conexión a internet. Usando catálogos guardados localmente.');
+        }
+        return;
+      }
+
+      setIsRefreshingCatalogs(true);
+      try {
+        // 1. Primary path: server-side /api/catalogs (no Google email / OAuth popup)
+        const serverResult = await syncCatalogsFromServerApi();
+        if (serverResult.ok) {
+          setCatalogVersion((v) => v + 1);
+          if (serverResult.updatedAt) {
+            setLastSyncTime((prev) => prev || serverResult.updatedAt!);
+          }
+          if (interactive) {
+            setToastMessage(
+              `Catálogos actualizados automáticamente (${serverResult.articulosCount} artículos, ${serverResult.centrosCostosCount} centros de costos).`
+            );
+          }
+          return;
+        }
+
+        // 2. Optional silent fallback: if an OAuth token ALREADY exists (never triggers popup)
+        const existingToken = await getAccessToken();
+        if (existingToken && spreadsheetInfo?.id) {
+          await Promise.allSettled([
+            syncArticulosFromSheet(spreadsheetInfo.id, existingToken),
+            syncCentrosCostosFromSheet(spreadsheetInfo.id, existingToken),
+            syncProcessesFromSheet(spreadsheetInfo.id, existingToken),
+            syncEquiposFromSheet(spreadsheetInfo.id, existingToken),
+            syncDiasFromSheet(spreadsheetInfo.id, existingToken)
+          ]);
+          setCatalogVersion((v) => v + 1);
+          if (interactive) {
+            setToastMessage('Catálogos actualizados desde Google Sheets.');
+          }
+          return;
+        }
+
+        if (interactive) {
+          setToastMessage(
+            serverResult.message ||
+              'Catálogos cargados desde caché local. Configura las variables de Google Sheets en Vercel para actualización automática sin correo.'
+          );
+        }
+      } finally {
+        setIsRefreshingCatalogs(false);
+      }
+    },
+    [isOnline, spreadsheetInfo?.id]
+  );
+
+  // Auto-refresh catalogs on startup, reconnect, visibility return, and every 10 minutes
+  useEffect(() => {
+    if (!isOnline) return;
+    handleRefreshCatalogs(false);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        handleRefreshCatalogs(false);
+      }
+    }, 10 * 60 * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleRefreshCatalogs(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isOnline, handleRefreshCatalogs]);
 
   // Execute Full Sync with Google Sheets
   const handleFullSync = useCallback(
@@ -819,10 +903,12 @@ export default function App() {
               salidas={scopedSalidas}
               currentUser={currentUser}
               isSyncing={isSyncing}
+              isRefreshingCatalogs={isRefreshingCatalogs}
+              catalogVersion={catalogVersion}
               onSaveSalida={handleSaveSalida}
               onUpdateSalidaEstado={handleUpdateSalidaEstado}
               onDeleteSalida={handleDeleteSalida}
-              onTriggerSync={() => handleFullSync(true)}
+              onRefreshCatalogs={() => handleRefreshCatalogs(true)}
             />
           ) : activeModule === 'permisos' && isAdmin ? (
             <PermisosView

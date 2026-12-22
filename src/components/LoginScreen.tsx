@@ -19,6 +19,7 @@ import {
 } from '../services/db';
 import { getAccessToken, googleSignIn } from '../services/firebaseAuth';
 import { findMaintenanceSpreadsheet, syncCredentialsFromSheet } from '../services/googleSheets';
+import { tryServerLogin } from '../services/catalogSync';
 
 interface LoginScreenProps {
   onLoginSuccess: (user: UserCredential) => void;
@@ -138,6 +139,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     setIsSubmitting(true);
     try {
+      // 1. Try server-side validation against PASSWORD sheet (no Google email popup, no password leak)
+      const serverAuth = await tryServerLogin(username, password);
+      if (serverAuth.status === 'ok') {
+        onLoginSuccess(serverAuth.user);
+        return;
+      }
+      if (serverAuth.status === 'invalid') {
+        setErrorMsg(
+          serverAuth.errorReason === 'INVALID_PASSWORD'
+            ? 'Contraseña incorrecta. Verifica tus credenciales.'
+            : 'Usuario no encontrado en la hoja PASSWORD.'
+        );
+        return;
+      }
+
+      // 2. Fallback to local cached PASSWORD users (offline mode or before Vercel env vars are set)
       const result = await verifyUserLogin(username, password);
       if (result.user) {
         onLoginSuccess(result.user);
