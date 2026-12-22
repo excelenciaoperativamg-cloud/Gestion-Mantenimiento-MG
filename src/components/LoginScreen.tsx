@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Wrench,
   Lock,
   User,
   Eye,
@@ -177,8 +176,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="absolute inset-0 opacity-10 pointer-events-none bg-[radial-gradient(circle_at_top_right,#ffffff_0%,transparent_55%)]" />
 
         <div className="relative z-10 flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-xl bg-[#dc2626] flex items-center justify-center shadow-sm">
-            <Wrench className="w-6 h-6 text-white" />
+          <div className="bg-white rounded-xl px-2 py-1.5 flex items-center justify-center shadow-sm shrink-0">
+            <img
+              src="/assets/aistudio/logo_mg_1d01fa65.png"
+              alt="MG Consultores S.A.S"
+              className="h-9 w-auto object-contain"
+            />
           </div>
           <div>
             <p className="text-lg font-extrabold tracking-tight leading-none">
@@ -190,47 +193,53 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         </div>
 
-        <div className="relative z-10 space-y-5 max-w-md">
+        <div className="relative z-10 flex flex-col items-start gap-6 max-w-md my-auto py-6">
           <h1 className="text-4xl font-extrabold leading-[1.12] tracking-tight">
             Control operativo en planta, en tiempo real.
           </h1>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Accede con tu usuario asignado en la hoja PASSWORD para registrar tareas de mantenimiento y salidas de materiales de tu sede.
-          </p>
-
-          <div className="pt-4 border-t border-white/15 grid grid-cols-2 gap-6 text-xs">
-            <div>
-              <p className="font-bold text-white uppercase tracking-wider">Tareas Mtto</p>
-              <p className="text-slate-300 mt-1">Solicitudes, programación y cierre técnico.</p>
-            </div>
-            <div>
-              <p className="font-bold text-white uppercase tracking-wider">Salidas Mtto</p>
-              <p className="text-slate-300 mt-1">Control de entregas con artículos y costos.</p>
-            </div>
+          <div className="w-full max-w-sm rounded-2xl bg-slate-100/95 p-4 shadow-xl ring-1 ring-white/20">
+            <img
+              src="/assets/aistudio/Materiales_ce0a05b1.png"
+              alt="Materiales y herramientas de mantenimiento"
+              className="w-full h-auto max-h-72 object-contain mx-auto"
+            />
           </div>
         </div>
 
-        <div className="relative z-10 text-xs text-slate-400">
-          Acceso corporativo por sede • Sincronizado con BD Tareas Mtto V2
-        </div>
+        <footer className="relative z-10 text-xs text-slate-300 flex items-center gap-2">
+          <span>© 2026 MG Consultores S.A.S</span>
+          <span aria-hidden="true">•</span>
+          <span>Gestión Mantenimiento MG</span>
+        </footer>
       </aside>
 
       {/* Right Login Form Panel */}
       <main className="flex-1 flex items-center justify-center p-5 sm:p-8 lg:p-12">
         <div className="w-full max-w-md space-y-6">
           {/* Mobile Brand Header */}
-          <div className="flex lg:hidden items-center justify-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-[#0a2958] flex items-center justify-center">
-              <Wrench className="w-5 h-5 text-white" />
+          <div className="flex lg:hidden flex-col items-center gap-3 mb-2">
+            <div className="flex items-center gap-3">
+              <div className="bg-white rounded-xl px-2 py-1 border border-slate-200 shadow-xs flex items-center justify-center shrink-0">
+                <img
+                  src="/assets/aistudio/logo_mg_1d01fa65.png"
+                  alt="MG Consultores S.A.S"
+                  className="h-8 w-auto object-contain"
+                />
+              </div>
+              <div>
+                <p className="text-base font-extrabold text-[#0a2958] leading-none">
+                  SISTEMA MTTO
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Gestión de Mantenimiento
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-base font-extrabold text-[#0a2958] leading-none">
-                SISTEMA MTTO
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Gestión de Mantenimiento
-              </p>
-            </div>
+            <img
+              src="/assets/aistudio/Materiales_ce0a05b1.png"
+              alt="Materiales y herramientas de mantenimiento"
+              className="w-40 h-auto object-contain"
+            />
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-7 sm:p-8 shadow-xs space-y-6">
@@ -266,22 +275,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </label>
                 <input
                   id="login-username"
-                  list="password-users-datalist"
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder={isLoading ? 'Cargando usuarios...' : 'Escribe o selecciona tu usuario'}
-                  autoComplete="username"
+                  placeholder="Ingresa tu usuario"
+                  autoComplete="off"
                   disabled={isLoading || isSubmitting}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0a2958] focus:border-[#0a2958]"
                 />
-                <datalist id="password-users-datalist">
-                  {availableUsers.map((u) => (
-                    <option key={u.id || u.username} value={u.username}>
-                      {u.nombre} ({u.rol})
-                    </option>
-                  ))}
-                </datalist>
               </div>
 
               {/* Contraseña */}
@@ -340,6 +341,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
             </div>
           </div>
+
+          <footer className="flex lg:hidden items-center justify-center gap-2 text-xs text-slate-500">
+            <span>© 2026 MG Consultores S.A.S</span>
+            <span aria-hidden="true">•</span>
+            <span>Gestión Mantenimiento MG</span>
+          </footer>
         </div>
       </main>
     </div>

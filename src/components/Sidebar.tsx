@@ -141,8 +141,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Brand Header */}
       <div className="h-16 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-[#dc2626] flex items-center justify-center shrink-0">
-            <Wrench className="w-5 h-5 text-white" />
+          <div className="bg-white rounded-lg px-1.5 py-1 flex items-center justify-center shrink-0 shadow-xs">
+            <img
+              src="/assets/aistudio/logo_mg_1d01fa65.png"
+              alt="MG Consultores S.A.S"
+              className="h-7 w-auto object-contain"
+            />
           </div>
           <div className="min-w-0">
             <p className="text-sm font-extrabold tracking-tight leading-none truncate">
