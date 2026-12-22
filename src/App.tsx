@@ -51,7 +51,11 @@ import {
   pushTaskToSheet,
   pushSalidaToSheet
 } from './services/googleSheets';
-import { syncCatalogsFromServerApi } from './services/catalogSync';
+import {
+  syncCatalogsFromServerApi,
+  fetchPermissionsFromServer,
+  savePermissionsToServer
+} from './services/catalogSync';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -120,6 +124,8 @@ export default function App() {
   const [permissionsMap, setPermissionsMap] = useState<UserPermissionsMap>({});
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [isRefreshingCatalogs, setIsRefreshingCatalogs] = useState(false);
+  // Kept strictly in React memory (never persisted to localStorage)
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
 
   const isAdmin = useMemo(() => checkIsAdmin(currentUser), [currentUser]);
   const effectivePermissions = useMemo(
@@ -142,17 +148,24 @@ export default function App() {
       userKey: string,
       module: keyof UserModulePermissions,
       allowed: boolean
-    ) => {
+    ): Promise<{ synced: boolean; message?: string }> => {
       const updated = await setUserModulePermission(userKey, module, allowed);
       setPermissionsMap(updated);
+      const res = await savePermissionsToServer(updated, sessionToken);
+      return { synced: res.synced, message: res.message };
     },
-    []
+    [sessionToken]
   );
 
-  const handleResetPermissions = useCallback(async () => {
+  const handleResetPermissions = useCallback(async (): Promise<{
+    synced: boolean;
+    message?: string;
+  }> => {
     const cleared = await resetPermissionsToDefault();
     setPermissionsMap(cleared);
-  }, []);
+    const res = await savePermissionsToServer(cleared, sessionToken);
+    return { synced: res.synced, message: res.message };
+  }, [sessionToken]);
 
   // Refresh local IndexedDB state
   const reloadLocalTasks = useCallback(async () => {
@@ -302,6 +315,14 @@ export default function App() {
         // 1. Primary path: server-side /api/catalogs (no Google email / OAuth popup)
         const serverResult = await syncCatalogsFromServerApi();
         if (serverResult.ok) {
+          if (serverResult.permisos && typeof serverResult.permisos === 'object') {
+            setPermissionsMap(serverResult.permisos);
+          } else {
+            const permRes = await fetchPermissionsFromServer();
+            if (permRes.ok && permRes.permisos) {
+              setPermissionsMap(permRes.permisos);
+            }
+          }
           setCatalogVersion((v) => v + 1);
           if (serverResult.updatedAt) {
             setLastSyncTime((prev) => prev || serverResult.updatedAt!);
@@ -624,14 +645,17 @@ export default function App() {
   };
 
   // Login handler
-  const handleLoginSuccess = async (user: UserCredential) => {
+  const handleLoginSuccess = async (user: UserCredential, token?: string | null) => {
     setCurrentUser(user);
+    setSessionToken(token || null);
     setSelectedSedeFilter((user.sede || 'MG').toUpperCase());
     setActiveModule('tareas');
     setEditingTask(null);
     await setConfig('session_user', user);
 
     if (isOnline) {
+      // Pull fresh central permissions & catalogs immediately after login
+      handleRefreshCatalogs(false);
       setTimeout(() => {
         handleFullSync(false);
       }, 150);
@@ -641,6 +665,7 @@ export default function App() {
   // Logout handler
   const handleLogout = async () => {
     setCurrentUser(null);
+    setSessionToken(null);
     setEditingTask(null);
     setSelectedTask(null);
     await setConfig('session_user', null);
@@ -913,8 +938,10 @@ export default function App() {
           ) : activeModule === 'permisos' && isAdmin ? (
             <PermisosView
               permissionsMap={permissionsMap}
+              catalogVersion={catalogVersion}
               onTogglePermission={handleTogglePermission}
               onResetDefaults={handleResetPermissions}
+              onRefreshPermissions={() => handleRefreshCatalogs(true)}
             />
           ) : null}
         </main>

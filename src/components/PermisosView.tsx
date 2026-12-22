@@ -7,8 +7,10 @@ import {
   Wrench,
   PackageMinus,
   CheckCircle2,
+  AlertCircle,
   X,
-  Lock
+  Lock,
+  RefreshCw
 } from 'lucide-react';
 import {
   UserCredential,
@@ -17,36 +19,56 @@ import {
 } from '../types';
 import {
   getAllCredentials,
+  getDirectoryUsers,
   getUserPermissionKey,
   isUserAdmin,
   resolveEffectivePermissions
 } from '../services/db';
 
+interface PermissionSaveStatus {
+  synced: boolean;
+  message?: string;
+}
+
 interface PermisosViewProps {
   permissionsMap: UserPermissionsMap;
+  catalogVersion: number;
   onTogglePermission: (
     userKey: string,
     module: keyof UserModulePermissions,
     allowed: boolean
-  ) => Promise<void>;
-  onResetDefaults: () => Promise<void>;
+  ) => Promise<PermissionSaveStatus>;
+  onResetDefaults: () => Promise<PermissionSaveStatus>;
+  onRefreshPermissions: () => void;
 }
 
 export const PermisosView: React.FC<PermisosViewProps> = ({
   permissionsMap,
+  catalogVersion,
   onTogglePermission,
-  onResetDefaults
+  onResetDefaults,
+  onRefreshPermissions
 }) => {
   const [users, setUsers] = useState<UserCredential[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [sedeFilter, setSedeFilter] = useState('TODAS');
   const [roleFilter, setRoleFilter] = useState('TODOS');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; tone: 'success' | 'warning' } | null>(
+    null
+  );
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   useEffect(() => {
-    getAllCredentials().then((list) => {
-      const sorted = [...list].sort((a, b) => {
+    Promise.all([getAllCredentials(), getDirectoryUsers()]).then(([localList, dirList]) => {
+      const mergedMap = new Map<string, UserCredential>();
+      for (const u of localList) {
+        mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
+      }
+      // Prefer live PASSWORD sheet directory users (e.g. super.mtto)
+      for (const u of dirList) {
+        mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
+      }
+      const sorted = Array.from(mergedMap.values()).sort((a, b) => {
         const adminDiff = Number(isUserAdmin(b)) - Number(isUserAdmin(a));
         if (adminDiff !== 0) return adminDiff;
         const sedeDiff = (a.sede || '').localeCompare(b.sede || '');
@@ -57,7 +79,7 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
       });
       setUsers(sorted);
     });
-  }, []);
+  }, [catalogVersion]);
 
   const availableSedes = useMemo(() => {
     return Array.from(
@@ -109,12 +131,21 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
     const nextValue = !current[module];
     setBusyKey(`${key}_${module}`);
     try {
-      await onTogglePermission(key, module, nextValue);
-      setFeedback(
-        `${nextValue ? 'Habilitado' : 'Restringido'} ${
-          module === 'salidas' ? 'Salidas Mtto' : 'Tareas Mtto'
-        } para ${user.nombre || user.username}.`
-      );
+      const status = await onTogglePermission(key, module, nextValue);
+      const label = `${nextValue ? 'Habilitado' : 'Restringido'} ${
+        module === 'salidas' ? 'Salidas Mtto' : 'Tareas Mtto'
+      } para ${user.nombre || user.username}`;
+      if (status.synced) {
+        setFeedback({
+          text: `${label}. Sincronizado en Google Sheets.`,
+          tone: 'success'
+        });
+      } else {
+        setFeedback({
+          text: status.message || `${label} (solo local).`,
+          tone: 'warning'
+        });
+      }
     } finally {
       setBusyKey(null);
     }
@@ -123,10 +154,20 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
   const handleReset = async () => {
     setBusyKey('reset');
     try {
-      await onResetDefaults();
-      setFeedback(
-        'Permisos restablecidos: Salidas Mtto visible únicamente para administradores.'
-      );
+      const status = await onResetDefaults();
+      if (status.synced) {
+        setFeedback({
+          text: 'Permisos restablecidos y sincronizados en Google Sheets.',
+          tone: 'success'
+        });
+      } else {
+        setFeedback({
+          text:
+            status.message ||
+            'Permisos restablecidos localmente: Salidas Mtto visible únicamente para administradores.',
+          tone: 'warning'
+        });
+      }
     } finally {
       setBusyKey(null);
     }
@@ -144,15 +185,25 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
             Control de acceso a módulos por usuario. Salidas Mtto está habilitado solo para administradores por defecto.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleReset}
-          disabled={busyKey === 'reset'}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>Restablecer predeterminados</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onRefreshPermissions}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Actualizar</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleReset}
+            disabled={busyKey === 'reset'}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>Restablecer</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}
@@ -205,15 +256,29 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
 
       {/* Feedback Banner */}
       {feedback && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-medium flex items-center justify-between gap-3">
+        <div
+          className={`p-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center justify-between gap-3 ${
+            feedback.tone === 'warning'
+              ? 'bg-amber-50 border-amber-200 text-amber-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{feedback}</span>
+            {feedback.tone === 'warning' ? (
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="p-1 text-emerald-600 hover:text-emerald-800 rounded cursor-pointer"
+            className={`p-1 rounded cursor-pointer ${
+              feedback.tone === 'warning'
+                ? 'text-amber-600 hover:text-amber-800'
+                : 'text-emerald-600 hover:text-emerald-800'
+            }`}
           >
             <X className="w-4 h-4" />
           </button>

@@ -6,6 +6,7 @@ import {
   verifyUserViaAppsScript,
   fetchPasswordSheetUsersServer,
   constantTimeEquals,
+  createSignedSessionToken,
   type PublicUserRecord
 } from '../_lib/googleSheetsServer.js';
 
@@ -89,7 +90,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (hasAppsScriptConfig()) {
       const result = await verifyUserViaAppsScript(username, password);
       if (result.ok) {
-        return sendJson(res, 200, { configured: true, user: result.user });
+        const token = createSignedSessionToken(result.user);
+        return sendJson(res, 200, { configured: true, user: result.user, token });
       }
       return sendJson(res, 401, {
         configured: true,
@@ -129,7 +131,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         area: matched.area
       };
 
-      return sendJson(res, 200, { configured: true, user: publicUser });
+      const token = createSignedSessionToken(publicUser);
+      return sendJson(res, 200, { configured: true, user: publicUser, token });
     }
 
     return sendJson(res, 503, { configured: false, error: 'Autenticación remota no disponible.' });

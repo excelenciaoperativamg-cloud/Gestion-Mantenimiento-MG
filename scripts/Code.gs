@@ -245,6 +245,110 @@ function parseDias_(rows) {
   return map;
 }
 
+function parsePermisos_(rows) {
+  var map = {};
+  if (rows.length < 2) return map;
+  var headers = rows[0].map(function (h) { return normalizeKey_(h); });
+  var keyIdx = headers.findIndex(function (h) { return h === 'userkey' || h.indexOf('usuario') !== -1 || h.indexOf('key') !== -1 || h.indexOf('clave') !== -1; });
+  var tareasIdx = headers.findIndex(function (h) { return h.indexOf('tarea') !== -1; });
+  var salidasIdx = headers.findIndex(function (h) { return h.indexOf('salida') !== -1; });
+  if (keyIdx === -1) keyIdx = 0;
+  if (tareasIdx === -1) tareasIdx = 1;
+  if (salidasIdx === -1) salidasIdx = 2;
+
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row || !row.length) continue;
+    var key = String(row[keyIdx] || '').trim();
+    if (!key) continue;
+    var rawTareas = String(row[tareasIdx] || '').trim().toUpperCase();
+    var rawSalidas = String(row[salidasIdx] || '').trim().toUpperCase();
+    map[key] = {
+      tareas: !(rawTareas === 'FALSE' || rawTareas === '0' || rawTareas === 'NO'),
+      salidas: rawSalidas === 'TRUE' || rawSalidas === '1' || rawSalidas === 'SI' || rawSalidas === 'SÍ'
+    };
+  }
+  return map;
+}
+
+function parsePublicUsers_(rows) {
+  if (rows.length < 2) return [];
+  var firstRow = rows[0].map(function (h) { return String(h || '').trim(); });
+  var isFirstRowData = firstRow[0].toUpperCase() === 'HA' || firstRow[0].toUpperCase() === 'MG';
+  var headers = !isFirstRowData ? firstRow.map(function (h) { return normalizeKey_(h); }) : [];
+
+  var sedeIdx = headers.findIndex(function (h) { return h.indexOf('sede') !== -1 || h.indexOf('planta') !== -1 || h.indexOf('sucursal') !== -1; });
+  var userIdx = headers.findIndex(function (h) { return h.indexOf('usuario') !== -1 || h.indexOf('user') !== -1 || h.indexOf('login') !== -1; });
+  var nameIdx = headers.findIndex(function (h) { return h.indexOf('nombre') !== -1 || h.indexOf('name') !== -1; });
+  var roleIdx = headers.findIndex(function (h) { return h.indexOf('rol') !== -1 || h.indexOf('role') !== -1 || h.indexOf('cargo') !== -1; });
+  var areaIdx = headers.findIndex(function (h) { return h.indexOf('area') !== -1 || h.indexOf('departamento') !== -1; });
+
+  if (sedeIdx === -1) sedeIdx = 0;
+  if (userIdx === -1) userIdx = 1;
+
+  var startIdx = isFirstRowData ? 0 : 1;
+  var list = [];
+  var seen = {};
+  for (var i = startIdx; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row || !row.length) continue;
+    var rawUser = String(row[userIdx] || row[1] || '').trim();
+    if (!rawUser) continue;
+    var rawSede = String(row[sedeIdx] || row[0] || '').trim().toUpperCase();
+    var cleanSede = rawSede === 'HA' || rawSede === 'MG' ? rawSede : (rawSede.indexOf('HA') !== -1 ? 'HA' : 'MG');
+    var id = cleanSede + '_' + rawUser.toLowerCase();
+    if (seen[id]) continue;
+    seen[id] = true;
+    list.push({
+      id: id,
+      username: rawUser,
+      nombre: (nameIdx >= 0 && row[nameIdx]) ? String(row[nameIdx]).trim() : rawUser,
+      rol: (roleIdx >= 0 && row[roleIdx]) ? String(row[roleIdx]).trim() : (rawUser.toLowerCase().indexOf('admin') !== -1 ? 'Administrador' : 'Técnico'),
+      sede: cleanSede,
+      area: (areaIdx >= 0 && row[areaIdx]) ? String(row[areaIdx]).trim() : 'Mantenimiento'
+    });
+  }
+  return list;
+}
+
+function ensurePermisosSheet_(ss) {
+  var sheet = findSheet_(ss, ['permisos', 'permiso']);
+  if (!sheet) {
+    sheet = ss.insertSheet('PERMISOS');
+    sheet.getRange(1, 1, 1, 4).setValues([['UserKey', 'Tareas', 'Salidas', 'UpdatedAt']]);
+  }
+  return sheet;
+}
+
+function savePermisosMap_(permisosMap) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ensurePermisosSheet_(ss);
+  var nowIso = new Date().toISOString();
+  var keys = Object.keys(permisosMap || {}).sort();
+  var rows = [['UserKey', 'Tareas', 'Salidas', 'UpdatedAt']];
+
+  for (var i = 0; i < keys.length; i++) {
+    var k = String(keys[i] || '').trim();
+    if (!k) continue;
+    var entry = permisosMap[k] || {};
+    rows.push([
+      k,
+      entry.tareas === false ? 'FALSE' : 'TRUE',
+      entry.salidas === true ? 'TRUE' : 'FALSE',
+      nowIso
+    ]);
+  }
+
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 4).setValues(rows);
+  return {
+    ok: true,
+    updatedAt: nowIso,
+    count: rows.length - 1,
+    permisos: parsePermisos_(rows)
+  };
+}
+
 function buildCatalogsResponse_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var artSheet = findSheet_(ss, ['articulos', 'articulo', 'items', 'repuestos']);
@@ -252,6 +356,8 @@ function buildCatalogsResponse_() {
   var procSheet = findSheet_(ss, ['procesos', 'proceso']);
   var eqSheet = findSheet_(ss, ['mantenimientos', 'mantenimiento', 'equipos']);
   var diasSheet = findSheet_(ss, ['dias', 'dia', 'frecuencia']);
+  var permSheet = findSheet_(ss, ['permisos', 'permiso']);
+  var pwdSheet = findSheet_(ss, ['password', 'usuarios', 'claves']);
 
   return {
     ok: true,
@@ -262,7 +368,9 @@ function buildCatalogsResponse_() {
     centrosCostos: parseCentrosCostos_(getSheetRows_(ccSheet)),
     procesos: parseProcesos_(getSheetRows_(procSheet)),
     equipos: parseEquipos_(getSheetRows_(eqSheet)),
-    dias: parseDias_(getSheetRows_(diasSheet))
+    dias: parseDias_(getSheetRows_(diasSheet)),
+    permisos: parsePermisos_(getSheetRows_(permSheet)),
+    usuarios: parsePublicUsers_(getSheetRows_(pwdSheet))
   };
 }
 
@@ -354,6 +462,15 @@ function doGet(e) {
     if (action === 'catalogs') {
       return jsonOutput_(buildCatalogsResponse_());
     }
+    if (action === 'permissions') {
+      var ssPerm = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonOutput_({
+        ok: true,
+        updatedAt: new Date().toISOString(),
+        permisos: parsePermisos_(getSheetRows_(findSheet_(ssPerm, ['permisos', 'permiso']))),
+        usuarios: parsePublicUsers_(getSheetRows_(findSheet_(ssPerm, ['password', 'usuarios', 'claves'])))
+      });
+    }
 
     return jsonOutput_({ ok: false, error: 'Acción GET no soportada.' });
   } catch (err) {
@@ -376,6 +493,18 @@ function doPost(e) {
     }
     if (action === 'login') {
       return jsonOutput_(verifyPasswordLogin_(body.username, body.password));
+    }
+    if (action === 'permissions') {
+      var ssP = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonOutput_({
+        ok: true,
+        updatedAt: new Date().toISOString(),
+        permisos: parsePermisos_(getSheetRows_(findSheet_(ssP, ['permisos', 'permiso']))),
+        usuarios: parsePublicUsers_(getSheetRows_(findSheet_(ssP, ['password', 'usuarios', 'claves'])))
+      });
+    }
+    if (action === 'save_permissions') {
+      return jsonOutput_(savePermisosMap_(body.permisos));
     }
 
     return jsonOutput_({ ok: false, error: 'Acción POST no soportada.' });

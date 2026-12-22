@@ -21,7 +21,7 @@ import { findMaintenanceSpreadsheet, syncCredentialsFromSheet } from '../service
 import { tryServerLogin } from '../services/catalogSync';
 
 interface LoginScreenProps {
-  onLoginSuccess: (user: UserCredential) => void;
+  onLoginSuccess: (user: UserCredential, sessionToken?: string | null) => void;
   onGoogleConnected?: () => void;
 }
 
@@ -141,7 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       // 1. Try server-side validation against PASSWORD sheet (no Google email popup, no password leak)
       const serverAuth = await tryServerLogin(username, password);
       if (serverAuth.status === 'ok') {
-        onLoginSuccess(serverAuth.user);
+        onLoginSuccess(serverAuth.user, serverAuth.token);
         return;
       }
       if (serverAuth.status === 'invalid') {

@@ -11,6 +11,13 @@ export interface EquipoMantenimiento {
   tecinoR?: string;
 }
 
+export interface UserModulePermissions {
+  tareas: boolean;
+  salidas: boolean;
+}
+
+export type UserPermissionsMap = Record<string, UserModulePermissions>;
+
 export interface CatalogPayload {
   configured: boolean;
   source: 'apps_script' | 'service_account' | 'api_key' | 'public_csv' | 'none';
@@ -20,6 +27,8 @@ export interface CatalogPayload {
   procesos: string[];
   equipos: EquipoMantenimiento[];
   dias: Record<string, number>;
+  permisos?: UserPermissionsMap;
+  usuarios?: PublicUserRecord[];
   message?: string;
 }
 
@@ -550,6 +559,8 @@ export async function fetchAllCatalogsFromServer(): Promise<CatalogPayload> {
           procesos?: string[];
           equipos?: EquipoMantenimiento[];
           dias?: Record<string, number>;
+          permisos?: UserPermissionsMap;
+          usuarios?: PublicUserRecord[];
         };
       } catch {
         throw new Error('El Apps Script no devolvió una respuesta JSON válida.');
@@ -592,7 +603,9 @@ export async function fetchAllCatalogsFromServer(): Promise<CatalogPayload> {
       centrosCostos: Array.isArray(data.centrosCostos) ? data.centrosCostos : [],
       procesos: Array.isArray(data.procesos) ? data.procesos : [],
       equipos: Array.isArray(data.equipos) ? data.equipos : [],
-      dias: data.dias && typeof data.dias === 'object' ? data.dias : {}
+      dias: data.dias && typeof data.dias === 'object' ? data.dias : {},
+      permisos: data.permisos && typeof data.permisos === 'object' ? data.permisos : undefined,
+      usuarios: Array.isArray(data.usuarios) ? data.usuarios : undefined
     };
   }
 
@@ -766,7 +779,7 @@ export async function verifyUserViaAppsScript(
   const secret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
   const res = await fetch(scriptUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
     body: JSON.stringify({
       action: 'login',
       username,
@@ -803,6 +816,174 @@ export async function verifyUserViaAppsScript(
       data.errorReason === 'INVALID_PASSWORD' ? 'INVALID_PASSWORD' : 'USER_NOT_FOUND',
     error: data.error || 'Credenciales inválidas.'
   };
+}
+
+export async function savePermissionsViaAppsScript(
+  permisos: UserPermissionsMap
+): Promise<{ ok: boolean; updatedAt?: string; permisos?: UserPermissionsMap; error?: string }> {
+  const scriptUrl = getValidatedAppsScriptUrl();
+  if (!scriptUrl) {
+    return { ok: false, error: 'GOOGLE_APPS_SCRIPT_URL no configurada en Vercel.' };
+  }
+  const secret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+  const res = await fetch(scriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
+    body: JSON.stringify({
+      action: 'save_permissions',
+      permisos,
+      ...(secret ? { token: secret } : {})
+    }),
+    redirect: 'follow'
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    return { ok: false, error: `Apps Script respondió con estado ${res.status}.` };
+  }
+  try {
+    const data = JSON.parse(text.trim()) as {
+      ok?: boolean;
+      updatedAt?: string;
+      permisos?: UserPermissionsMap;
+      error?: string;
+    };
+    if (!data.ok) {
+      return {
+        ok: false,
+        error:
+          data.error ||
+          'Actualiza tu script Code.gs en Google Apps Script para guardar la pestaña PERMISOS.'
+      };
+    }
+    return {
+      ok: true,
+      updatedAt: data.updatedAt || new Date().toISOString(),
+      permisos: data.permisos
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'El Apps Script no devolvió JSON válido. Verifica la última implementación.'
+    };
+  }
+}
+
+export async function fetchPermissionsViaAppsScript(): Promise<{
+  ok: boolean;
+  permisos?: UserPermissionsMap;
+  usuarios?: PublicUserRecord[];
+  updatedAt?: string;
+  error?: string;
+}> {
+  const scriptUrl = getValidatedAppsScriptUrl();
+  if (!scriptUrl) {
+    return { ok: false, error: 'GOOGLE_APPS_SCRIPT_URL no configurada en Vercel.' };
+  }
+  const secret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+  const res = await fetch(scriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
+    body: JSON.stringify({
+      action: 'permissions',
+      ...(secret ? { token: secret } : {})
+    }),
+    redirect: 'follow'
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    return { ok: false, error: `Apps Script respondió con estado ${res.status}.` };
+  }
+  try {
+    const data = JSON.parse(text.trim()) as {
+      ok?: boolean;
+      permisos?: UserPermissionsMap;
+      usuarios?: PublicUserRecord[];
+      updatedAt?: string;
+      error?: string;
+    };
+    if (!data.ok) {
+      return { ok: false, error: data.error || 'No se pudieron leer permisos desde Apps Script.' };
+    }
+    return {
+      ok: true,
+      permisos: data.permisos || {},
+      usuarios: Array.isArray(data.usuarios) ? data.usuarios : [],
+      updatedAt: data.updatedAt || new Date().toISOString()
+    };
+  } catch {
+    return { ok: false, error: 'El Apps Script no devolvió JSON válido.' };
+  }
+}
+
+let ephemeralSessionKey: string | null = null;
+function getSessionSigningKey(): string {
+  const envKey = (
+    process.env.SESSION_SECRET ||
+    process.env.GOOGLE_APPS_SCRIPT_SECRET ||
+    process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ||
+    process.env.GOOGLE_APPS_SCRIPT_URL ||
+    ''
+  ).trim();
+  if (envKey) {
+    return crypto.createHash('sha256').update(envKey, 'utf8').digest('hex');
+  }
+  if (!ephemeralSessionKey) {
+    ephemeralSessionKey = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralSessionKey;
+}
+
+export interface SessionTokenPayload {
+  username: string;
+  rol: string;
+  sede: string;
+  exp: number;
+}
+
+export function createSignedSessionToken(user: PublicUserRecord): string {
+  const payload: SessionTokenPayload = {
+    username: user.username,
+    rol: user.rol,
+    sede: user.sede,
+    exp: Date.now() + 12 * 60 * 60 * 1000
+  };
+  const encoded = base64UrlEncode(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', getSessionSigningKey())
+    .update(encoded)
+    .digest();
+  return `${encoded}.${base64UrlEncode(sig)}`;
+}
+
+export function verifySignedSessionToken(authHeader?: string): SessionTokenPayload | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigPart] = parts;
+  const expectedSig = base64UrlEncode(
+    crypto.createHmac('sha256', getSessionSigningKey()).update(encoded).digest()
+  );
+  if (!constantTimeEquals(sigPart, expectedSig)) return null;
+  try {
+    const padded = encoded.replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = JSON.parse(
+      Buffer.from(padded, 'base64').toString('utf8')
+    ) as SessionTokenPayload;
+    if (!decoded || typeof decoded.exp !== 'number' || decoded.exp < Date.now()) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function isSessionAdmin(session: SessionTokenPayload | null): boolean {
+  if (!session) return false;
+  const u = (session.username || '').trim().toLowerCase();
+  const r = (session.rol || '').trim().toLowerCase();
+  return u === 'admin' || r === 'administrador' || r === 'admin';
 }
 
 export function constantTimeEquals(a: string, b: string): boolean {

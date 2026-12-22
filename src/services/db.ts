@@ -719,7 +719,12 @@ export function resolveEffectivePermissions(
     return { tareas: true, salidas: true };
   }
   const key = getUserPermissionKey(user);
-  const entry = map[key];
+  const keyLower = key.toLowerCase();
+  const usernameLower = (user.username || '').trim().toLowerCase();
+  const entry =
+    map[key] ||
+    Object.entries(map).find(([k]) => k.trim().toLowerCase() === keyLower)?.[1] ||
+    Object.entries(map).find(([k]) => k.trim().toLowerCase() === usernameLower)?.[1];
   if (entry) {
     return {
       tareas: entry.tareas !== false,
@@ -728,6 +733,16 @@ export function resolveEffectivePermissions(
   }
   // Default: non-admins only see Tareas Mtto; Salidas Mtto is Admin-only
   return { tareas: true, salidas: false };
+}
+
+export async function saveDirectoryUsers(users: Omit<UserCredential, 'password'>[]): Promise<void> {
+  await setConfig('public_users_directory', users);
+}
+
+export async function getDirectoryUsers(): Promise<UserCredential[]> {
+  const saved = await getConfig<Array<Omit<UserCredential, 'password'>>>('public_users_directory', []);
+  if (!Array.isArray(saved)) return [];
+  return saved.map((u) => ({ ...u, password: '' }));
 }
 
 export async function setUserModulePermission(
