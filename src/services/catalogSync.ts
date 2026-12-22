@@ -57,6 +57,12 @@ export async function syncCatalogsFromServerApi(): Promise<CatalogSyncResult> {
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      const statusDetail =
+        res.status >= 500
+          ? `Error del servidor en /api/catalogs (HTTP ${res.status}). Revisa los logs del despliegue en Vercel.`
+          : res.status === 404
+          ? 'Endpoint /api/catalogs no encontrado (HTTP 404). Verifica el despliegue en Vercel.'
+          : 'Endpoint /api/catalogs no disponible en este entorno.';
       return {
         ok: false,
         source: 'none',
@@ -65,7 +71,7 @@ export async function syncCatalogsFromServerApi(): Promise<CatalogSyncResult> {
         centrosCostosCount: 0,
         procesosCount: 0,
         equiposCount: 0,
-        message: 'Endpoint /api/catalogs no disponible en este entorno.'
+        message: statusDetail
       };
     }
 
