@@ -143,7 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <div className="bg-white rounded-lg px-1.5 py-1 flex items-center justify-center shrink-0 shadow-xs">
             <img
-              src="/assets/aistudio/logo_mg_1d01fa65.png"
+              src="/assets/aistudio/logo_639f00ab.png"
               alt="MG Consultores S.A.S"
               className="h-7 w-auto object-contain"
             />

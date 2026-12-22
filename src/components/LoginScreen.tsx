@@ -178,7 +178,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="relative z-10 flex items-center gap-3.5">
           <div className="bg-white rounded-xl px-2 py-1.5 flex items-center justify-center shadow-sm shrink-0">
             <img
-              src="/assets/aistudio/logo_mg_1d01fa65.png"
+              src="/assets/aistudio/logo_639f00ab.png"
               alt="MG Consultores S.A.S"
               className="h-9 w-auto object-contain"
             />
@@ -221,7 +221,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="flex items-center gap-3">
               <div className="bg-white rounded-xl px-2 py-1 border border-slate-200 shadow-xs flex items-center justify-center shrink-0">
                 <img
-                  src="/assets/aistudio/logo_mg_1d01fa65.png"
+                  src="/assets/aistudio/logo_639f00ab.png"
                   alt="MG Consultores S.A.S"
                   className="h-8 w-auto object-contain"
                 />
