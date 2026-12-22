@@ -1,0 +1,6 @@
+{
+  "name": "Gestión de Mantenimiento",
+  "description": "Gestión de tareas de mantenimiento con sincronización en tiempo real con Google Sheets y soporte offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

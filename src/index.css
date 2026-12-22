@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-navy-900: #061936;
+  --color-navy-800: #0a2958;
+  --color-navy-700: #113a75;
+
+  --color-sky-50: #f0f4fa;
+  --color-sky-100: #e2eaf5;
+  --color-sky-200: #c6d6ec;
+  --color-sky-300: #9cb8df;
+  --color-sky-400: #4a75ab;
+  --color-sky-500: #0a2958;
+  --color-sky-600: #0a2958;
+  --color-sky-700: #082146;
+  --color-sky-800: #061936;
+  --color-sky-900: #051328;
+  --color-sky-950: #030a17;
+
+  --color-blue-500: #0a2958;
+  --color-blue-600: #0a2958;
+  --color-blue-700: #082146;
+}

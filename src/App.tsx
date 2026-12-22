@@ -1,0 +1,876 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Wrench,
+  RefreshCw,
+  Plus,
+  CloudUpload,
+  CheckCircle2,
+  Clock,
+  Layers,
+  X
+} from 'lucide-react';
+import {
+  MaintenanceTask,
+  SalidaMtto,
+  UserCredential,
+  GoogleSheetFileInfo,
+  AppModuleId,
+  DEFAULT_SEDES,
+  UserModulePermissions,
+  UserPermissionsMap
+} from './types';
+import {
+  initDatabase,
+  getAllTasks,
+  saveTask,
+  deleteTask,
+  getAllSalidas,
+  saveSalida,
+  deleteSalida,
+  getSedesFromCredentials,
+  getPermissionsMap,
+  resolveEffectivePermissions,
+  setUserModulePermission,
+  resetPermissionsToDefault,
+  getConfig,
+  setConfig
+} from './services/db';
+import { initAuth, googleSignIn, getAccessToken, logoutGoogle } from './services/firebaseAuth';
+import {
+  findMaintenanceSpreadsheet,
+  createMaintenanceSpreadsheet,
+  syncAllPendingTasks,
+  syncTasksFromSheet,
+  syncCredentialsFromSheet,
+  syncProcessesFromSheet,
+  syncEquiposFromSheet,
+  syncDiasFromSheet,
+  syncArticulosFromSheet,
+  syncCentrosCostosFromSheet,
+  syncSalidasFromSheet,
+  pushTaskToSheet,
+  pushSalidaToSheet
+} from './services/googleSheets';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { Sidebar } from './components/Sidebar';
+import { Header } from './components/Header';
+import { LoginScreen } from './components/LoginScreen';
+import { TaskFormModal } from './components/TaskFormModal';
+import { TaskDetailModal } from './components/TaskDetailModal';
+import { SalidasMttoView } from './components/SalidasMttoView';
+import { PermisosView } from './components/PermisosView';
+import { SyncDrawer } from './components/SyncDrawer';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+function checkIsAdmin(user: UserCredential | null): boolean {
+  if (!user) return false;
+  const u = (user.username || '').trim().toLowerCase();
+  const r = (user.rol || '').trim().toLowerCase();
+  return u === 'admin' || r === 'administrador' || r === 'admin';
+}
+
+function taskBelongsToUser(task: MaintenanceTask, user: UserCredential): boolean {
+  const userSede = (user.sede || '').trim().toUpperCase();
+  const username = (user.username || '').trim().toLowerCase();
+  const nombre = (user.nombre || '').trim().toLowerCase();
+  const areaCrea = (task.areaCreacion || '').trim().toLowerCase();
+  const quienSol = (task.quienSolicita || '').trim().toLowerCase();
+  const tecnico = (task.tecnico || '').trim().toLowerCase();
+  const expectedConcat = `${userSede.toLowerCase()} - ${username}`;
+  const expectedConcatAlt = `${userSede.toLowerCase()}-${username}`;
+
+  const sedeMatch = !task.sedeCrea || task.sedeCrea.trim().toUpperCase() === userSede;
+  if (!sedeMatch) return false;
+
+  if (areaCrea === expectedConcat || areaCrea === expectedConcatAlt) return true;
+  if (username && (areaCrea.endsWith(` ${username}`) || areaCrea.endsWith(`-${username}`))) return true;
+  if (username && (quienSol === username || tecnico === username)) return true;
+  if (nombre && (quienSol === nombre || tecnico === nombre)) return true;
+
+  return false;
+}
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+
+  // User Session & Navigation State
+  const [currentUser, setCurrentUser] = useState<UserCredential | null>(null);
+  const [hasGoogleToken, setHasGoogleToken] = useState(false);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [activeModule, setActiveModule] = useState<AppModuleId>('tareas');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [availableSedes, setAvailableSedes] = useState<string[]>(DEFAULT_SEDES);
+  const [selectedSedeFilter, setSelectedSedeFilter] = useState<string>('MG');
+
+  // Tasks & Salidas State
+  const [tasks, setTasks] = useState<MaintenanceTask[]>([]);
+  const [salidas, setSalidas] = useState<SalidaMtto[]>([]);
+  const [editingTask, setEditingTask] = useState<MaintenanceTask | null>(null);
+  const [selectedTask, setSelectedTask] = useState<MaintenanceTask | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Sync State
+  const [isSyncDrawerOpen, setIsSyncDrawerOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgressMessage, setSyncProgressMessage] = useState<string>('');
+  const [lastSyncTime, setLastSyncTime] = useState<string>('');
+  const [spreadsheetInfo, setSpreadsheetInfo] = useState<GoogleSheetFileInfo | null>(null);
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
+  const [permissionsMap, setPermissionsMap] = useState<UserPermissionsMap>({});
+
+  const isAdmin = useMemo(() => checkIsAdmin(currentUser), [currentUser]);
+  const effectivePermissions = useMemo(
+    () => resolveEffectivePermissions(currentUser, permissionsMap),
+    [currentUser, permissionsMap]
+  );
+
+  // Guard activeModule against unauthorized access
+  useEffect(() => {
+    if (!currentUser) return;
+    if (activeModule === 'permisos' && !isAdmin) {
+      setActiveModule(effectivePermissions.tareas ? 'tareas' : 'tareas');
+    } else if (activeModule === 'salidas' && !isAdmin && !effectivePermissions.salidas) {
+      setActiveModule('tareas');
+    }
+  }, [currentUser, isAdmin, activeModule, effectivePermissions.salidas, effectivePermissions.tareas]);
+
+  const handleTogglePermission = useCallback(
+    async (
+      userKey: string,
+      module: keyof UserModulePermissions,
+      allowed: boolean
+    ) => {
+      const updated = await setUserModulePermission(userKey, module, allowed);
+      setPermissionsMap(updated);
+    },
+    []
+  );
+
+  const handleResetPermissions = useCallback(async () => {
+    const cleared = await resetPermissionsToDefault();
+    setPermissionsMap(cleared);
+  }, []);
+
+  // Refresh local IndexedDB state
+  const reloadLocalTasks = useCallback(async () => {
+    const list = await getAllTasks();
+    setTasks(list);
+  }, []);
+
+  const reloadLocalSalidas = useCallback(async () => {
+    const list = await getAllSalidas();
+    setSalidas(list);
+  }, []);
+
+  // Load Initial Session & Data
+  useEffect(() => {
+    async function setupApp() {
+      try {
+        await initDatabase();
+
+        const [
+          savedUser,
+          savedLastSync,
+          localTasks,
+          localSalidas,
+          sedesList,
+          savedPermissions
+        ] = await Promise.all([
+          getConfig<UserCredential | null>('session_user', null),
+          getConfig<string>('last_sync_timestamp', ''),
+          getAllTasks(),
+          getAllSalidas(),
+          getSedesFromCredentials(),
+          getPermissionsMap()
+        ]);
+
+        setPermissionsMap(savedPermissions);
+
+        if (sedesList.length > 0) {
+          setAvailableSedes(sedesList);
+        }
+
+        if (savedUser) {
+          setCurrentUser(savedUser);
+          setSelectedSedeFilter((savedUser.sede || 'MG').toUpperCase());
+        }
+
+        if (savedLastSync) {
+          setLastSyncTime(savedLastSync);
+        }
+
+        setTasks(localTasks);
+        setSalidas(localSalidas);
+
+        const token = await getAccessToken();
+        if (token) {
+          setHasGoogleToken(true);
+          const savedSheetId = await getConfig<string>('spreadsheet_id', '');
+          if (savedSheetId) {
+            setSpreadsheetInfo({
+              id: savedSheetId,
+              name: 'BD Tareas Mtto V2',
+              url: `https://docs.google.com/spreadsheets/d/${savedSheetId}`,
+              sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+            });
+          }
+        }
+      } catch (err) {
+        console.error('Initialization error:', err);
+      } finally {
+        setIsInitializing(false);
+      }
+    }
+
+    setupApp();
+
+    const unsubscribe = initAuth(
+      async (_user, token) => {
+        setHasGoogleToken(true);
+        try {
+          const search = await findMaintenanceSpreadsheet(token);
+          if (search.found && search.spreadsheetId) {
+            setSpreadsheetInfo({
+              id: search.spreadsheetId,
+              name: search.spreadsheetName || 'BD Tareas Mtto V2',
+              url: search.webViewLink || `https://docs.google.com/spreadsheets/d/${search.spreadsheetId}`,
+              sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+            });
+
+            await Promise.allSettled([
+              syncTasksFromSheet(search.spreadsheetId, token),
+              syncCredentialsFromSheet(search.spreadsheetId, token),
+              syncProcessesFromSheet(search.spreadsheetId, token),
+              syncEquiposFromSheet(search.spreadsheetId, token),
+              syncDiasFromSheet(search.spreadsheetId, token),
+              syncArticulosFromSheet(search.spreadsheetId, token),
+              syncCentrosCostosFromSheet(search.spreadsheetId, token),
+              syncSalidasFromSheet(search.spreadsheetId, token)
+            ]);
+
+            const [freshTasks, freshSalidas, freshSedes] = await Promise.all([
+              getAllTasks(),
+              getAllSalidas(),
+              getSedesFromCredentials()
+            ]);
+            setTasks(freshTasks);
+            setSalidas(freshSalidas);
+            if (freshSedes.length > 0) setAvailableSedes(freshSedes);
+          }
+        } catch (e) {
+          console.warn('Auto search spreadsheet error:', e);
+        }
+      },
+      () => {
+        getAccessToken().then((stored) => {
+          if (!stored) setHasGoogleToken(false);
+        });
+      }
+    );
+
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
+
+  // Pending sync queues
+  const pendingTasks = useMemo(
+    () => tasks.filter((t) => t.syncStatus === 'pending_sync' || t.syncStatus === 'sync_error'),
+    [tasks]
+  );
+  const pendingSalidas = useMemo(
+    () => salidas.filter((s) => s.syncStatus === 'pending_sync' || s.syncStatus === 'sync_error'),
+    [salidas]
+  );
+  const totalPendingCount = pendingTasks.length + pendingSalidas.length;
+
+  // Execute Full Sync with Google Sheets
+  const handleFullSync = useCallback(
+    async (interactive: boolean = false) => {
+      if (!isOnline) {
+        if (interactive) {
+          setToastMessage('Sin conexión a internet. Los cambios se sincronizarán cuando vuelva la red.');
+        }
+        return;
+      }
+
+      let token = await getAccessToken();
+      if (!token && interactive) {
+        try {
+          const authRes = await googleSignIn();
+          token = authRes?.accessToken || null;
+          if (token) setHasGoogleToken(true);
+        } catch (e: any) {
+          if (
+            e?.code !== 'auth/cancelled-popup-request' &&
+            e?.code !== 'auth/popup-closed-by-user'
+          ) {
+            console.warn('Google Sign in was skipped during sync:', e);
+          }
+          return;
+        }
+      }
+
+      if (!token) return;
+
+      setIsSyncing(true);
+      setSyncProgressMessage('Verificando archivo BD Tareas Mtto V2...');
+
+      try {
+        let sheetId = spreadsheetInfo?.id;
+        if (!sheetId) {
+          const search = await findMaintenanceSpreadsheet(token);
+          if (search.found && search.spreadsheetId) {
+            sheetId = search.spreadsheetId;
+            setSpreadsheetInfo({
+              id: search.spreadsheetId,
+              name: search.spreadsheetName || 'BD Tareas Mtto V2',
+              url: search.webViewLink || `https://docs.google.com/spreadsheets/d/${search.spreadsheetId}`,
+              sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+            });
+          } else {
+            setSyncProgressMessage('Creando archivo "BD Tareas Mtto V2" en Google Drive...');
+            const created = await createMaintenanceSpreadsheet(token);
+            sheetId = created.spreadsheetId;
+            setSpreadsheetInfo({
+              id: created.spreadsheetId!,
+              name: created.spreadsheetName || 'BD Tareas Mtto V2',
+              url: created.webViewLink || `https://docs.google.com/spreadsheets/d/${created.spreadsheetId}`,
+              sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+            });
+          }
+        }
+
+        if (!sheetId) {
+          throw new Error('No se pudo obtener el ID del archivo de Google Sheets.');
+        }
+
+        setSyncProgressMessage('Sincronizando tareas, salidas y catálogos...');
+        const res = await syncAllPendingTasks(sheetId, token, (cur, tot, msg) => {
+          setSyncProgressMessage(`${msg} (${cur}/${tot})`);
+        });
+
+        const nowIso = new Date().toISOString();
+        setLastSyncTime(nowIso);
+        await setConfig('last_sync_timestamp', nowIso);
+        await Promise.all([reloadLocalTasks(), reloadLocalSalidas()]);
+        const freshSedes = await getSedesFromCredentials();
+        if (freshSedes.length > 0) setAvailableSedes(freshSedes);
+
+        setSyncProgressMessage(
+          res.errorCount === 0
+            ? `Sincronización completada (${res.successCount} enviados).`
+            : `Sincronizado con advertencias: ${res.successCount} exitosas, ${res.errorCount} fallidas.`
+        );
+      } catch (err: any) {
+        console.error('Sync failed:', err);
+        setSyncProgressMessage(`Error de sincronización: ${err.message || 'Error de red'}`);
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [isOnline, spreadsheetInfo, reloadLocalTasks, reloadLocalSalidas]
+  );
+
+  // Auto-sync when transitioning online with pending items
+  useEffect(() => {
+    if (isOnline && totalPendingCount > 0 && hasGoogleToken && !isSyncing) {
+      handleFullSync(false);
+    }
+  }, [isOnline, totalPendingCount, hasGoogleToken, isSyncing, handleFullSync]);
+
+  // Connect Google account manually
+  const handleConnectGoogle = async () => {
+    if (isConnectingGoogle) return;
+    setIsConnectingGoogle(true);
+    try {
+      const res = await googleSignIn();
+      if (res?.accessToken) {
+        setHasGoogleToken(true);
+        const search = await findMaintenanceSpreadsheet(res.accessToken);
+        if (search.found && search.spreadsheetId) {
+          setSpreadsheetInfo({
+            id: search.spreadsheetId,
+            name: search.spreadsheetName || 'BD Tareas Mtto V2',
+            url: search.webViewLink || `https://docs.google.com/spreadsheets/d/${search.spreadsheetId}`,
+            sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+          });
+        }
+        await handleFullSync(false);
+      }
+    } catch (err: any) {
+      if (err?.code !== 'auth/cancelled-popup-request' && err?.code !== 'auth/popup-closed-by-user') {
+        console.warn('Google connect error:', err);
+      }
+    } finally {
+      setIsConnectingGoogle(false);
+    }
+  };
+
+  // Create Spreadsheet manually
+  const handleCreateSpreadsheet = async () => {
+    const token = await getAccessToken();
+    if (!token) throw new Error('Se requiere iniciar sesión con Google');
+    const created = await createMaintenanceSpreadsheet(token);
+    setSpreadsheetInfo({
+      id: created.spreadsheetId!,
+      name: created.spreadsheetName || 'BD Tareas Mtto V2',
+      url: created.webViewLink || `https://docs.google.com/spreadsheets/d/${created.spreadsheetId}`,
+      sheetNames: ['BD Tareas Mtto', 'PASSWORD', 'Salidas', 'Artículos', 'Centro Costos']
+    });
+    await handleFullSync(false);
+  };
+
+  // Save Task
+  const handleSaveTask = async (task: MaintenanceTask) => {
+    await saveTask(task);
+    await reloadLocalTasks();
+
+    if (isOnline && spreadsheetInfo?.id) {
+      const token = await getAccessToken();
+      if (token) {
+        try {
+          const rowIndex = await pushTaskToSheet(spreadsheetInfo.id, task, token);
+          task.syncStatus = 'synced';
+          task.sheetRowIndex = rowIndex;
+          await saveTask(task);
+          await reloadLocalTasks();
+        } catch (err) {
+          console.warn('Background instant push failed, kept in offline queue:', err);
+        }
+      }
+    }
+
+    setEditingTask(null);
+    setToastMessage(`Tarea ${task.id} (${task.equipo}) guardada exitosamente.`);
+  };
+
+  // Delete Task
+  const handleDeleteTask = async (id: string) => {
+    await deleteTask(id);
+    await reloadLocalTasks();
+    if (selectedTask?.id === id) setSelectedTask(null);
+  };
+
+  // Quick Status Change
+  const handleQuickStatusChange = async (task: MaintenanceTask, newStatus: string) => {
+    const updated: MaintenanceTask = {
+      ...task,
+      estado: newStatus,
+      fechaEjecucion:
+        newStatus === 'Completada' && !task.fechaEjecucion
+          ? new Date().toISOString().slice(0, 16)
+          : task.fechaEjecucion,
+      etapa: newStatus === 'Completada' ? 'Finalizada' : task.etapa,
+      syncStatus: 'pending_sync',
+      updatedAt: new Date().toISOString()
+    };
+    await saveTask(updated);
+    if (selectedTask?.id === task.id) setSelectedTask(updated);
+    await reloadLocalTasks();
+
+    if (isOnline && hasGoogleToken && spreadsheetInfo?.id) {
+      const token = await getAccessToken();
+      if (token) {
+        try {
+          const rowIndex = await pushTaskToSheet(spreadsheetInfo.id, updated, token);
+          updated.syncStatus = 'synced';
+          updated.sheetRowIndex = rowIndex;
+          await saveTask(updated);
+          await reloadLocalTasks();
+        } catch (e) {
+          console.warn('Status background push queued:', e);
+        }
+      }
+    }
+  };
+
+  // Save Salida
+  const handleSaveSalida = async (salida: SalidaMtto) => {
+    await saveSalida(salida);
+    await reloadLocalSalidas();
+
+    if (isOnline && spreadsheetInfo?.id) {
+      const token = await getAccessToken();
+      if (token) {
+        try {
+          const rowIndex = await pushSalidaToSheet(spreadsheetInfo.id, salida, token);
+          salida.syncStatus = 'synced';
+          salida.sheetRowIndex = rowIndex;
+          await saveSalida(salida);
+          await reloadLocalSalidas();
+        } catch (err) {
+          console.warn('Salida background push queued:', err);
+        }
+      }
+    }
+  };
+
+  // Update Salida Estado (En proceso -> Entregado / Devolución)
+  const handleUpdateSalidaEstado = async (salida: SalidaMtto, newEstado: string) => {
+    const updated: SalidaMtto = {
+      ...salida,
+      estado: newEstado,
+      syncStatus: 'pending_sync',
+      updatedAt: new Date().toISOString()
+    };
+    await saveSalida(updated);
+    await reloadLocalSalidas();
+
+    if (isOnline && spreadsheetInfo?.id) {
+      const token = await getAccessToken();
+      if (token) {
+        try {
+          const rowIndex = await pushSalidaToSheet(spreadsheetInfo.id, updated, token);
+          updated.syncStatus = 'synced';
+          updated.sheetRowIndex = rowIndex;
+          await saveSalida(updated);
+          await reloadLocalSalidas();
+        } catch (err) {
+          console.warn('Salida estado background push queued:', err);
+        }
+      }
+    }
+  };
+
+  // Delete Salida
+  const handleDeleteSalida = async (idSalidas: string) => {
+    await deleteSalida(idSalidas);
+    await reloadLocalSalidas();
+  };
+
+  // Login handler
+  const handleLoginSuccess = async (user: UserCredential) => {
+    setCurrentUser(user);
+    setSelectedSedeFilter((user.sede || 'MG').toUpperCase());
+    setActiveModule('tareas');
+    setEditingTask(null);
+    await setConfig('session_user', user);
+
+    if (isOnline) {
+      setTimeout(() => {
+        handleFullSync(false);
+      }, 150);
+    }
+  };
+
+  // Logout handler
+  const handleLogout = async () => {
+    setCurrentUser(null);
+    setEditingTask(null);
+    setSelectedTask(null);
+    await setConfig('session_user', null);
+    try {
+      await logoutGoogle();
+    } catch {}
+    setHasGoogleToken(false);
+  };
+
+  // Role-scoped tasks for KPI cards (Admin sees all of selected/own sede; users see only their own)
+  const scopedTasksForKpis = useMemo(() => {
+    if (!currentUser) return [];
+    if (isAdmin) {
+      if (selectedSedeFilter === 'TODAS') return tasks;
+      const target = selectedSedeFilter.trim().toUpperCase();
+      return tasks.filter((t) => (t.sedeCrea || '').trim().toUpperCase() === target);
+    }
+    return tasks.filter((t) => taskBelongsToUser(t, currentUser));
+  }, [tasks, currentUser, isAdmin, selectedSedeFilter]);
+
+  const stats = useMemo(() => {
+    const total = scopedTasksForKpis.length;
+    const pendientes = scopedTasksForKpis.filter((t) => t.estado === 'Pendiente').length;
+    const enEjecucion = scopedTasksForKpis.filter((t) => t.estado === 'En Ejecución').length;
+    const completadas = scopedTasksForKpis.filter((t) => t.estado === 'Completada').length;
+    const pendientesSync = scopedTasksForKpis.filter((t) => t.syncStatus !== 'synced').length;
+    return { total, pendientes, enEjecucion, completadas, pendientesSync };
+  }, [scopedTasksForKpis]);
+
+  // Scoped salidas for display
+  const scopedSalidas = useMemo(() => {
+    if (!currentUser) return [];
+    if (isAdmin) {
+      if (selectedSedeFilter === 'TODAS') return salidas;
+      const target = selectedSedeFilter.trim().toUpperCase();
+      return salidas.filter(
+        (s) => !s.sede || s.sede.trim().toUpperCase() === target
+      );
+    }
+    const userSede = (currentUser.sede || '').trim().toUpperCase();
+    return salidas.filter(
+      (s) =>
+        (!s.sede || s.sede.trim().toUpperCase() === userSede) &&
+        (!s.usuarioCrea ||
+          s.usuarioCrea.trim().toLowerCase() === currentUser.username.trim().toLowerCase())
+    );
+  }, [salidas, currentUser, isAdmin, selectedSedeFilter]);
+
+  if (isInitializing) {
+    return (
+      <div className="min-h-screen bg-[#0a2958] flex items-center justify-center p-4 text-white font-sans">
+        <div className="flex flex-col items-center gap-3">
+          <RefreshCw className="w-8 h-8 text-sky-200 animate-spin" />
+          <p className="text-sm font-medium text-slate-200">
+            Cargando aplicación de mantenimiento...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <LoginScreen
+        onLoginSuccess={handleLoginSuccess}
+        onGoogleConnected={() => setHasGoogleToken(true)}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans flex">
+      {/* Left Sidebar Navigation */}
+      <Sidebar
+        activeModule={activeModule}
+        onSelectModule={setActiveModule}
+        currentUser={currentUser}
+        isAdmin={isAdmin}
+        canAccessTareas={effectivePermissions.tareas}
+        canAccessSalidas={effectivePermissions.salidas}
+        onLogout={handleLogout}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        pendingTasksCount={pendingTasks.length}
+        pendingSalidasCount={isAdmin || effectivePermissions.salidas ? pendingSalidas.length : 0}
+      />
+
+      {/* Right Main Workspace Column */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        <Header
+          currentUser={currentUser}
+          isAdmin={isAdmin}
+          pendingCount={totalPendingCount}
+          onOpenSyncDrawer={() => setIsSyncDrawerOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onLogout={handleLogout}
+          isSyncing={isSyncing}
+        />
+
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          {/* Toast Banner */}
+          {toastMessage && (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between gap-3 text-xs sm:text-sm">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="font-semibold truncate">{toastMessage}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {activeModule === 'tareas' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTask(null);
+                      setToastMessage(null);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nueva tarea</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setToastMessage(null)}
+                  className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeModule === 'tareas' ? (
+            <>
+              {/* Dark Navy Module Banner */}
+              <div className="rounded-2xl bg-[#0a2958] text-white px-6 py-6 sm:px-8 sm:py-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                    Tareas Mtto
+                  </h1>
+                  <p className="text-sm text-slate-200 mt-1">
+                    {isAdmin
+                      ? `Panel de control y ejecución — ${selectedSedeFilter === 'TODAS' ? 'Todas las sedes' : `Sede ${selectedSedeFilter}`}.`
+                      : `Solicitudes y seguimiento personal — Sede ${currentUser.sede}.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleFullSync(true)}
+                  disabled={isSyncing}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar Drive'}</span>
+                </button>
+              </div>
+
+              {/* Role-Scoped KPI Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
+                <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-medium text-slate-500 block">
+                      Total Tareas
+                    </span>
+                    <span className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1 block">
+                      {stats.total}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-sky-50 text-[#0a2958]">
+                    <Layers className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-medium text-slate-500 block">
+                      Pendientes
+                    </span>
+                    <span className="text-2xl font-extrabold text-amber-600 tabular-nums mt-1 block">
+                      {stats.pendientes}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-medium text-slate-500 block">
+                      En Ejecución
+                    </span>
+                    <span className="text-2xl font-extrabold text-[#0a2958] tabular-nums mt-1 block">
+                      {stats.enEjecucion}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-sky-50 text-[#0a2958]">
+                    <Wrench className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-medium text-slate-500 block">
+                      Completadas
+                    </span>
+                    <span className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1 block">
+                      {stats.completadas}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsSyncDrawerOpen(true)}
+                  className="col-span-2 sm:col-span-1 text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-amber-400 flex items-center justify-between cursor-pointer transition"
+                >
+                  <div>
+                    <span className="text-xs font-medium text-slate-500 block">
+                      Por Subir a Sheets
+                    </span>
+                    <span
+                      className={`text-2xl font-extrabold tabular-nums mt-1 block ${
+                        stats.pendientesSync > 0 ? 'text-amber-600' : 'text-slate-400'
+                      }`}
+                    >
+                      {stats.pendientesSync}
+                    </span>
+                  </div>
+                  <div
+                    className={`p-2.5 rounded-xl ${
+                      stats.pendientesSync > 0
+                        ? 'bg-amber-50 text-amber-600'
+                        : 'bg-slate-100 text-slate-400'
+                    }`}
+                  >
+                    <CloudUpload className="w-5 h-5" />
+                  </div>
+                </button>
+              </div>
+
+              {/* Embedded Tareas Form (with Admin search & Clasificación in Tab 3) */}
+              <TaskFormModal
+                embedded={true}
+                onSave={handleSaveTask}
+                currentUser={currentUser}
+                editingTask={editingTask}
+                onCancelEdit={() => setEditingTask(null)}
+                tasks={tasks}
+                onSelectTaskForEdit={(task) => setEditingTask(task)}
+                selectedSedeFilter={selectedSedeFilter}
+              />
+            </>
+          ) : activeModule === 'salidas' && (isAdmin || effectivePermissions.salidas) ? (
+            <SalidasMttoView
+              salidas={scopedSalidas}
+              currentUser={currentUser}
+              isSyncing={isSyncing}
+              onSaveSalida={handleSaveSalida}
+              onUpdateSalidaEstado={handleUpdateSalidaEstado}
+              onDeleteSalida={handleDeleteSalida}
+              onTriggerSync={() => handleFullSync(true)}
+            />
+          ) : activeModule === 'permisos' && isAdmin ? (
+            <PermisosView
+              permissionsMap={permissionsMap}
+              onTogglePermission={handleTogglePermission}
+              onResetDefaults={handleResetPermissions}
+            />
+          ) : null}
+        </main>
+      </div>
+
+      {/* Task Full Details Modal */}
+      <TaskDetailModal
+        task={selectedTask}
+        isOpen={!!selectedTask}
+        onClose={() => setSelectedTask(null)}
+        onEdit={(task) => {
+          setSelectedTask(null);
+          setActiveModule('tareas');
+          setEditingTask(task);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onDelete={handleDeleteTask}
+        onQuickStatusChange={handleQuickStatusChange}
+      />
+
+      {/* Real-time Sync Drawer */}
+      <SyncDrawer
+        isOpen={isSyncDrawerOpen}
+        onClose={() => setIsSyncDrawerOpen(false)}
+        spreadsheetInfo={spreadsheetInfo}
+        pendingTasks={pendingTasks}
+        onTriggerSync={() => handleFullSync(true)}
+        isSyncing={isSyncing}
+        syncProgressMessage={syncProgressMessage}
+        lastSyncTime={lastSyncTime}
+        hasGoogleToken={hasGoogleToken}
+        onConnectGoogle={handleConnectGoogle}
+        onCreateSpreadsheet={handleCreateSpreadsheet}
+        currentUser={currentUser}
+      />
+
+      {/* Floating Offline / Pending Sync Indicator */}
+      <OfflineIndicator
+        pendingCount={totalPendingCount}
+        onSyncClick={() => handleFullSync(true)}
+        isSyncing={isSyncing}
+      />
+    </div>
+  );
+}
