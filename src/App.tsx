@@ -462,14 +462,21 @@ export default function App() {
         const freshSedes = await getSedesFromCredentials();
         if (freshSedes.length > 0) setAvailableSedes(freshSedes);
 
-        setSyncProgressMessage(
+        const summaryMsg =
           res.errorCount === 0
-            ? `Sincronización completada (${res.successCount} enviados).`
-            : `Sincronizado con advertencias: ${res.successCount} exitosas, ${res.errorCount} fallidas.`
-        );
+            ? `Sincronización con Drive completada (${res.successCount} enviados).`
+            : `Sincronizado con advertencias: ${res.successCount} exitosas, ${res.errorCount} fallidas.`;
+        setSyncProgressMessage(summaryMsg);
+        if (interactive) {
+          setToastMessage(summaryMsg);
+        }
       } catch (err: any) {
         console.error('Sync failed:', err);
-        setSyncProgressMessage(`Error de sincronización: ${err.message || 'Error de red'}`);
+        const errMsg = `Error de sincronización: ${err.message || 'Error de red'}`;
+        setSyncProgressMessage(errMsg);
+        if (interactive) {
+          setToastMessage(errMsg);
+        }
       } finally {
         setIsSyncing(false);
       }
@@ -934,6 +941,8 @@ export default function App() {
               onUpdateSalidaEstado={handleUpdateSalidaEstado}
               onDeleteSalida={handleDeleteSalida}
               onRefreshCatalogs={() => handleRefreshCatalogs(true)}
+              onSyncDrive={() => handleFullSync(true)}
+              onOpenSyncDrawer={() => setIsSyncDrawerOpen(true)}
             />
           ) : activeModule === 'permisos' && isAdmin ? (
             <PermisosView
@@ -968,6 +977,7 @@ export default function App() {
         onClose={() => setIsSyncDrawerOpen(false)}
         spreadsheetInfo={spreadsheetInfo}
         pendingTasks={pendingTasks}
+        pendingSalidas={pendingSalidas}
         onTriggerSync={() => handleFullSync(true)}
         isSyncing={isSyncing}
         syncProgressMessage={syncProgressMessage}

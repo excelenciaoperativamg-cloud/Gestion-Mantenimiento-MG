@@ -12,7 +12,7 @@ import {
   Database,
   ArrowRight
 } from 'lucide-react';
-import { MaintenanceTask, GoogleSheetFileInfo, UserCredential } from '../types';
+import { MaintenanceTask, SalidaMtto, GoogleSheetFileInfo, UserCredential } from '../types';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface SyncDrawerProps {
@@ -20,6 +20,7 @@ interface SyncDrawerProps {
   onClose: () => void;
   spreadsheetInfo: GoogleSheetFileInfo | null;
   pendingTasks: MaintenanceTask[];
+  pendingSalidas?: SalidaMtto[];
   onTriggerSync: () => Promise<void>;
   isSyncing: boolean;
   syncProgressMessage?: string;
@@ -35,6 +36,7 @@ export const SyncDrawer: React.FC<SyncDrawerProps> = ({
   onClose,
   spreadsheetInfo,
   pendingTasks,
+  pendingSalidas = [],
   onTriggerSync,
   isSyncing,
   syncProgressMessage,
@@ -171,23 +173,23 @@ export const SyncDrawer: React.FC<SyncDrawerProps> = ({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                Cola de Envío Local ({pendingTasks.length})
+                Cola de Envío Local ({pendingTasks.length + pendingSalidas.length})
               </h4>
-              {pendingTasks.length > 0 && (
+              {pendingTasks.length + pendingSalidas.length > 0 && (
                 <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
                   Guardadas en dispositivo
                 </span>
               )}
             </div>
 
-            {pendingTasks.length === 0 ? (
+            {pendingTasks.length + pendingSalidas.length === 0 ? (
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/30 border border-dashed border-slate-200 dark:border-slate-800 text-center">
                 <CheckCircle2 className="w-6 h-6 text-emerald-500 mx-auto mb-1.5" />
                 <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
                   Todo está al día
                 </p>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  No hay tareas pendientes por subir a Google Sheets.
+                  No hay tareas ni salidas pendientes por subir a Google Sheets.
                 </p>
               </div>
             ) : (
@@ -206,7 +208,25 @@ export const SyncDrawer: React.FC<SyncDrawerProps> = ({
                       </div>
                     </div>
                     <span className="text-[10px] bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 rounded-md font-semibold">
-                      Pendiente
+                      Tarea
+                    </span>
+                  </div>
+                ))}
+                {pendingSalidas.map((s) => (
+                  <div
+                    key={s.idSalidas}
+                    className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between"
+                  >
+                    <div>
+                      <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {s.idSalidas}
+                      </div>
+                      <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[200px]">
+                        {s.descripcion || s.codigo}
+                      </div>
+                    </div>
+                    <span className="text-[10px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-md font-semibold">
+                      Salida
                     </span>
                   </div>
                 ))}

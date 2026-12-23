@@ -355,13 +355,13 @@ export interface SalidaMtto {
 export const SHEET_SALIDAS_COLUMNS = [
   'IdSalidas',
   'Fecha',
+  'Fecha Entrega',
   'Supervisor',
   'Código',
   'Descripción',
   'Cantidad',
   'Centro Costos',
   'Observación',
-  'Fecha Entrega',
   'Estado'
 ] as const;
 

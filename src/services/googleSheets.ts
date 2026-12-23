@@ -1331,15 +1331,44 @@ function salidaToRow(s: SalidaMtto): (string | number)[] {
   return [
     s.idSalidas || '',
     s.fecha || '',
+    s.fechaEntrega || '',
     s.supervisor || '',
     s.codigo || '',
     s.descripcion || '',
     s.cantidad ?? '',
     s.centroCostos || '',
     s.observacion || '',
-    s.fechaEntrega || '',
     s.estado || 'En proceso'
   ];
+}
+
+function getColumnLetter(zeroBasedIndex: number): string {
+  let n = zeroBasedIndex + 1;
+  let result = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result || 'A';
+}
+
+function buildSalidaRowForHeaders(s: SalidaMtto, headers: string[]): (string | number)[] {
+  if (!headers || headers.length === 0) return salidaToRow(s);
+  return headers.map((rawHeader) => {
+    const h = normalizeKey(rawHeader || '');
+    if (h === 'idsalidas' || h === 'id salidas' || h === 'id') return s.idSalidas || '';
+    if (h.includes('entrega')) return s.fechaEntrega || '';
+    if (h.includes('fecha')) return s.fecha || '';
+    if (h.includes('supervisor')) return s.supervisor || '';
+    if (h.includes('codigo') || h === 'cod') return s.codigo || '';
+    if (h.includes('descripcion') || h.includes('articulo')) return s.descripcion || '';
+    if (h.includes('cantidad') || h === 'cant') return s.cantidad ?? '';
+    if (h.includes('centro') || h.includes('costo')) return s.centroCostos || '';
+    if (h.includes('observacion') || h.includes('obs')) return s.observacion || '';
+    if (h.includes('estado')) return s.estado || 'En proceso';
+    return '';
+  });
 }
 
 // Push a single SalidaMtto row to Google Sheets "Salidas"
@@ -1354,10 +1383,30 @@ export async function pushSalidaToSheet(
     ['salidas'],
     SALIDAS_SHEET_NAME
   );
-  const rowValues = salidaToRow(salida);
+
+  // Read live header row so values always land in the right columns
+  let headers: string[] = [];
+  try {
+    const headerRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(sheetTitle)}!A1:Z1`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (headerRes.ok) {
+      const headerData = await headerRes.json();
+      const firstRow = headerData.values?.[0];
+      if (Array.isArray(firstRow) && firstRow.length > 0) {
+        headers = firstRow.map((c: unknown) => String(c || '').trim());
+      }
+    }
+  } catch {
+    headers = [];
+  }
+
+  const rowValues = buildSalidaRowForHeaders(salida, headers);
+  const endCol = getColumnLetter(Math.max(rowValues.length - 1, 9));
 
   if (salida.sheetRowIndex && salida.sheetRowIndex > 1) {
-    const range = `${encodeURIComponent(sheetTitle)}!A${salida.sheetRowIndex}:J${salida.sheetRowIndex}?valueInputOption=USER_ENTERED`;
+    const range = `${encodeURIComponent(sheetTitle)}!A${salida.sheetRowIndex}:${endCol}${salida.sheetRowIndex}?valueInputOption=USER_ENTERED`;
     const res = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`,
       {
@@ -1375,7 +1424,7 @@ export async function pushSalidaToSheet(
     }
     return salida.sheetRowIndex;
   } else {
-    const range = `${encodeURIComponent(sheetTitle)}!A1:J1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+    const range = `${encodeURIComponent(sheetTitle)}!A1:${endCol}1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
     const res = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`,
       {

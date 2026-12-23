@@ -848,11 +848,15 @@ export async function savePermissionsViaAppsScript(
       error?: string;
     };
     if (!data.ok) {
+      const isOutdated =
+        typeof data.error === 'string' &&
+        data.error.toLowerCase().includes('no soportada');
       return {
         ok: false,
-        error:
-          data.error ||
-          'Actualiza tu script Code.gs en Google Apps Script para guardar la pestaña PERMISOS.'
+        error: isOutdated
+          ? 'Tu Google Apps Script (Code.gs) está desactualizado. Pega el nuevo scripts/Code.gs y crea una "Nueva versión" en Implementar → Gestionar implementaciones.'
+          : data.error ||
+            'Actualiza tu script Code.gs en Google Apps Script para guardar la pestaña PERMISOS.'
       };
     }
     return {
@@ -902,7 +906,15 @@ export async function fetchPermissionsViaAppsScript(): Promise<{
       error?: string;
     };
     if (!data.ok) {
-      return { ok: false, error: data.error || 'No se pudieron leer permisos desde Apps Script.' };
+      const isOutdated =
+        typeof data.error === 'string' &&
+        data.error.toLowerCase().includes('no soportada');
+      return {
+        ok: false,
+        error: isOutdated
+          ? 'Tu Google Apps Script (Code.gs) está desactualizado y no envía la lista completa de usuarios de PASSWORD ni PERMISOS. Pega el nuevo scripts/Code.gs y crea una "Nueva versión" en Gestionar implementaciones.'
+          : data.error || 'No se pudieron leer permisos desde Apps Script.'
+      };
     }
     return {
       ok: true,

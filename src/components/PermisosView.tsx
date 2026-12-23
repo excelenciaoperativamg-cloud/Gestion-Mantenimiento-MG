@@ -24,6 +24,7 @@ import {
   isUserAdmin,
   resolveEffectivePermissions
 } from '../services/db';
+import { fetchPermissionsFromServer } from '../services/catalogSync';
 
 interface PermissionSaveStatus {
   synced: boolean;
@@ -58,27 +59,45 @@ export const PermisosView: React.FC<PermisosViewProps> = ({
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([getAllCredentials(), getDirectoryUsers()]).then(([localList, dirList]) => {
-      const mergedMap = new Map<string, UserCredential>();
-      for (const u of localList) {
-        mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
-      }
-      // Prefer live PASSWORD sheet directory users (e.g. super.mtto)
-      for (const u of dirList) {
-        mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
-      }
-      const sorted = Array.from(mergedMap.values()).sort((a, b) => {
-        const adminDiff = Number(isUserAdmin(b)) - Number(isUserAdmin(a));
-        if (adminDiff !== 0) return adminDiff;
-        const sedeDiff = (a.sede || '').localeCompare(b.sede || '');
-        if (sedeDiff !== 0) return sedeDiff;
-        return (a.nombre || a.username).localeCompare(b.nombre || b.username, 'es', {
-          sensitivity: 'base'
-        });
+  const loadMergedUsers = async () => {
+    const [localList, dirList] = await Promise.all([
+      getAllCredentials(),
+      getDirectoryUsers()
+    ]);
+    const mergedMap = new Map<string, UserCredential>();
+    for (const u of localList) {
+      mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
+    }
+    // Prefer live PASSWORD sheet directory users (e.g. super.mtto)
+    for (const u of dirList) {
+      mergedMap.set(getUserPermissionKey(u).toLowerCase(), u);
+    }
+    const sorted = Array.from(mergedMap.values()).sort((a, b) => {
+      const adminDiff = Number(isUserAdmin(b)) - Number(isUserAdmin(a));
+      if (adminDiff !== 0) return adminDiff;
+      const sedeDiff = (a.sede || '').localeCompare(b.sede || '');
+      if (sedeDiff !== 0) return sedeDiff;
+      return (a.nombre || a.username).localeCompare(b.nombre || b.username, 'es', {
+        sensitivity: 'base'
       });
-      setUsers(sorted);
     });
+    setUsers(sorted);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    loadMergedUsers();
+    fetchPermissionsFromServer().then(async (res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        await loadMergedUsers();
+      } else if (res.error) {
+        setFeedback((prev) => prev ?? { text: res.error!, tone: 'warning' });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [catalogVersion]);
 
   const availableSedes = useMemo(() => {

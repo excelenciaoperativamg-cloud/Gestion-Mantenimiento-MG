@@ -37,6 +37,8 @@ interface SalidasMttoViewProps {
   onUpdateSalidaEstado: (salida: SalidaMtto, newEstado: string) => Promise<void>;
   onDeleteSalida: (idSalidas: string) => Promise<void>;
   onRefreshCatalogs: () => void;
+  onSyncDrive: () => void;
+  onOpenSyncDrawer: () => void;
 }
 
 const WEEKDAY_NAMES_ES = [
@@ -127,7 +129,9 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
   onSaveSalida,
   onUpdateSalidaEstado,
   onDeleteSalida,
-  onRefreshCatalogs
+  onRefreshCatalogs,
+  onSyncDrive,
+  onOpenSyncDrawer
 }) => {
   // Reference catalogs
   const [supervisores, setSupervisores] = useState<string[]>([]);
@@ -338,15 +342,36 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
             Registro de solicitud de salidas diarias de artículos Mtto
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefreshCatalogs}
-          disabled={isRefreshingCatalogs || isSyncing}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-        >
-          <RefreshCw className={`w-4 h-4 ${isRefreshingCatalogs || isSyncing ? 'animate-spin' : ''}`} />
-          <span>{isRefreshingCatalogs || isSyncing ? 'Actualizando...' : 'Actualizar catálogos'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onSyncDrive}
+            disabled={isSyncing}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            {isSyncing ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <CloudUpload className="w-4 h-4" />
+            )}
+            <span>
+              {isSyncing
+                ? 'Sincronizando...'
+                : stats.pendientes > 0
+                ? `Sincronizar con Drive (${stats.pendientes})`
+                : 'Sincronizar con Drive'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onRefreshCatalogs}
+            disabled={isRefreshingCatalogs || isSyncing}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${isRefreshingCatalogs || isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshingCatalogs || isSyncing ? 'Actualizando...' : 'Actualizar catálogos'}</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}
@@ -369,7 +394,12 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
             {Number.isInteger(stats.unidades) ? stats.unidades : stats.unidades.toFixed(2)}
           </p>
         </div>
-        <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={onOpenSyncDrawer}
+          className="text-left p-4 rounded-xl bg-white border border-slate-200 hover:border-amber-400 flex items-center justify-between transition cursor-pointer"
+          title="Abrir sincronización con Google Drive / Sheets"
+        >
           <div>
             <p className="text-xs font-medium text-slate-500">Por Subir a Sheets</p>
             <p
@@ -383,7 +413,7 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
           <CloudUpload
             className={`w-5 h-5 ${stats.pendientes > 0 ? 'text-amber-500' : 'text-slate-300'}`}
           />
-        </div>
+        </button>
       </div>
 
       {/* Form Card */}
