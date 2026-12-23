@@ -561,7 +561,15 @@ export default function App() {
         await handleFullSync(false);
       }
     } catch (err: any) {
-      if (err?.code !== 'auth/cancelled-popup-request' && err?.code !== 'auth/popup-closed-by-user') {
+      if (err?.code === 'auth/unauthorized-domain') {
+        const msg =
+          'Dominio no autorizado en Firebase Auth. Para conectar con Google Popup en Vercel, agrega este dominio en Firebase Console → Authentication → Authorized domains (la sincronización automática vía Apps Script no lo necesita).';
+        setSyncProgressMessage(msg);
+        setToastMessage(msg);
+      } else if (
+        err?.code !== 'auth/cancelled-popup-request' &&
+        err?.code !== 'auth/popup-closed-by-user'
+      ) {
         console.warn('Google connect error:', err);
       }
     } finally {

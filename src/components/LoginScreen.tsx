@@ -13,12 +13,13 @@ import { UserCredential } from '../types';
 import {
   initDatabase,
   getAllCredentials,
+  getDirectoryUsers,
   verifyUserLogin,
   getConfig
 } from '../services/db';
 import { getAccessToken, googleSignIn } from '../services/firebaseAuth';
 import { findMaintenanceSpreadsheet, syncCredentialsFromSheet } from '../services/googleSheets';
-import { tryServerLogin } from '../services/catalogSync';
+import { fetchPermissionsFromServer, tryServerLogin } from '../services/catalogSync';
 
 interface LoginScreenProps {
   onLoginSuccess: (user: UserCredential, sessionToken?: string | null) => void;
@@ -39,10 +40,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  const loadLocalCredentials = async () => {
+  const loadLocalCredentials = async (): Promise<UserCredential[]> => {
     await initDatabase();
-    const creds = await getAllCredentials();
-    setAllUsers(creds);
+    const [creds, dirUsers] = await Promise.all([getAllCredentials(), getDirectoryUsers()]);
+    const mergedMap = new Map<string, UserCredential>();
+    for (const u of creds) {
+      const key = `${(u.sede || 'MG').toUpperCase()}_${u.username.trim().toLowerCase()}`;
+      mergedMap.set(key, u);
+    }
+    for (const u of dirUsers) {
+      const key = `${(u.sede || 'MG').toUpperCase()}_${u.username.trim().toLowerCase()}`;
+      mergedMap.set(key, u);
+    }
+    const merged = Array.from(mergedMap.values());
+    setAllUsers(merged);
+    return merged;
   };
 
   useEffect(() => {
@@ -51,7 +63,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       try {
         await loadLocalCredentials();
 
-        // Silent background refresh of PASSWORD sheet if a Google token already exists
+        // 1. Silent server refresh of live PASSWORD directory (no Google popup)
+        const serverRes = await fetchPermissionsFromServer();
+        if (serverRes.ok && mounted) {
+          await loadLocalCredentials();
+          return;
+        }
+
+        // 2. Fallback: silent refresh if a Google token already exists
         const token = await getAccessToken();
         if (token && mounted) {
           const savedId = await getConfig<string>('spreadsheet_id', '');
@@ -96,6 +115,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setSyncNotice(null);
     setIsSyncingUsers(true);
     try {
+      // 1. Primary path: server API -> Google Apps Script (works on Vercel without Firebase popup)
+      const serverRes = await fetchPermissionsFromServer();
+      if (serverRes.ok) {
+        const merged = await loadLocalCredentials();
+        const uniqueCount = new Set(
+          merged.map((u) => u.username.trim().toLowerCase())
+        ).size;
+        setSyncNotice(`Usuarios actualizados desde la hoja PASSWORD (${uniqueCount}).`);
+        return;
+      }
+
+      if (serverRes.error) {
+        setErrorMsg(serverRes.error);
+        return;
+      }
+
+      // 2. Fallback only when server API is not available
       let token = await getAccessToken();
       if (!token) {
         const res = await googleSignIn();
@@ -116,7 +152,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       await loadLocalCredentials();
       setSyncNotice(`Usuarios actualizados desde la hoja PASSWORD (${fresh.length}).`);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'No se pudo actualizar la hoja PASSWORD.');
+      const code = err?.code || '';
+      const rawMsg = String(err?.message || '');
+      if (code === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
+        setErrorMsg(
+          'Este dominio no requiere iniciar sesión con Google: la hoja PASSWORD se sincroniza automáticamente desde el servidor.'
+        );
+      } else {
+        setErrorMsg(rawMsg || 'No se pudo actualizar la hoja PASSWORD.');
+      }
     } finally {
       setIsSyncingUsers(false);
     }
