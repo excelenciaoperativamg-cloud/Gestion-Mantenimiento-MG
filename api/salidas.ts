@@ -3,7 +3,8 @@ import {
   hasAppsScriptConfig,
   fetchSalidasViaAppsScript,
   saveSalidasViaAppsScript,
-  verifySignedSessionToken
+  verifySignedSessionToken,
+  isSessionAdmin
 } from './_lib/googleSheetsServer.js';
 
 const MAX_BODY_BYTES = 262144;
@@ -145,7 +146,29 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     try {
-      const result = await saveSalidasViaAppsScript(validated);
+      let payloadToSave = validated;
+      if (!isSessionAdmin(session)) {
+        const existingRes = await fetchSalidasViaAppsScript();
+        const existingEstadoById = new Map<string, string>();
+        if (existingRes.ok && Array.isArray(existingRes.data.salidas)) {
+          for (const row of existingRes.data.salidas) {
+            const key = String(row.idSalidas || '').trim().toLowerCase();
+            if (key) {
+              existingEstadoById.set(key, String(row.estado || 'En proceso').trim() || 'En proceso');
+            }
+          }
+        }
+        payloadToSave = validated.map((item) => {
+          const key = String(item.idSalidas || '').trim().toLowerCase();
+          const currentEstado = existingEstadoById.get(key);
+          return {
+            ...item,
+            estado: currentEstado || 'En proceso'
+          };
+        });
+      }
+
+      const result = await saveSalidasViaAppsScript(payloadToSave);
       if (!result.ok) {
         return sendJson(res, 502, {
           ok: false,

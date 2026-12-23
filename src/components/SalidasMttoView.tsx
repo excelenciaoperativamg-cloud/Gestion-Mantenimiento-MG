@@ -24,7 +24,8 @@ import {
   addSupervisor,
   removeSupervisor,
   getArticulosCatalog,
-  getCentrosCostosList
+  getCentrosCostosList,
+  isUserAdmin
 } from '../services/db';
 
 interface SalidasMttoViewProps {
@@ -134,6 +135,7 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
   onOpenSyncDrawer
 }) => {
   // Reference catalogs
+  const isAdmin = useMemo(() => isUserAdmin(currentUser), [currentUser]);
   const [supervisores, setSupervisores] = useState<string[]>([]);
   const [articulosCatalog, setArticulosCatalog] = useState<ArticuloItem[]>([]);
   const [centrosCostos, setCentrosCostos] = useState<string[]>([]);
@@ -818,33 +820,51 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
                         {s.observacion || '—'}
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <select
-                          aria-label={`Estado de salida ${s.codigo || s.descripcion}`}
-                          value={currentEstado}
-                          onChange={(e) => onUpdateSalidaEstado(s, e.target.value)}
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-lg border focus:outline-hidden focus:ring-2 focus:ring-[#0a2958] cursor-pointer transition ${estadoSelectStyle}`}
-                        >
-                          {!isKnownAction && (
-                            <option value={currentEstado} disabled>
-                              {currentEstado}
-                            </option>
-                          )}
-                          {SALIDA_ESTADO_ACCIONES.map((option) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
+                        {isAdmin ? (
+                          <select
+                            aria-label={`Estado de salida ${s.codigo || s.descripcion}`}
+                            value={currentEstado}
+                            onChange={(e) => onUpdateSalidaEstado(s, e.target.value)}
+                            className={`text-xs font-semibold px-2.5 py-1 rounded-lg border focus:outline-hidden focus:ring-2 focus:ring-[#0a2958] cursor-pointer transition ${estadoSelectStyle}`}
+                          >
+                            {!isKnownAction && (
+                              <option value={currentEstado} disabled>
+                                {currentEstado}
+                              </option>
+                            )}
+                            {SALIDA_ESTADO_ACCIONES.map((option) => (
+                              <option key={option} value={option}>
+                                {option}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span
+                            className={`inline-block text-xs font-semibold px-2.5 py-1 rounded-lg border ${estadoSelectStyle}`}
+                            title="Solo el administrador puede cambiar el estado"
+                          >
+                            {currentEstado}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteSalida(s.idSalidas)}
-                          className="p-1.5 text-slate-400 hover:text-[#dc2626] hover:bg-red-50 rounded-lg transition cursor-pointer"
-                          title="Eliminar salida local"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {currentEstado.trim().toLowerCase() === 'entregado' ? (
+                          <span
+                            className="inline-flex items-center justify-center p-1.5 text-slate-300"
+                            title="No se puede eliminar una salida ya entregada"
+                          >
+                            <Lock className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSalida(s.idSalidas)}
+                            className="p-1.5 text-slate-400 hover:text-[#dc2626] hover:bg-red-50 rounded-lg transition cursor-pointer"
+                            title="Eliminar salida local"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

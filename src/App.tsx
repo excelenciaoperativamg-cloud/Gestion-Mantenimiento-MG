@@ -702,8 +702,13 @@ export default function App() {
     }
   };
 
-  // Update Salida Estado (En proceso -> Entregado / Devolución)
+  // Update Salida Estado (Solo Administrador: En proceso -> Entregado / Devolución)
   const handleUpdateSalidaEstado = async (salida: SalidaMtto, newEstado: string) => {
+    if (!isAdmin) {
+      setToastMessage('Solo el administrador puede cambiar el estado de una salida.');
+      return;
+    }
+
     const updated: SalidaMtto = {
       ...salida,
       estado: newEstado,
@@ -737,8 +742,13 @@ export default function App() {
     }
   };
 
-  // Delete Salida
+  // Delete Salida (no se permite eliminar una vez entregada)
   const handleDeleteSalida = async (idSalidas: string) => {
+    const target = salidas.find((s) => s.idSalidas === idSalidas);
+    if (target && (target.estado || '').trim().toLowerCase() === 'entregado') {
+      setToastMessage('No se puede eliminar una salida que ya fue entregada.');
+      return;
+    }
     await deleteSalida(idSalidas);
     await reloadLocalSalidas();
   };
