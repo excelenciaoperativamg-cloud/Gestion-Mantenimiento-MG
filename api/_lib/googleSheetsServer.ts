@@ -927,6 +927,84 @@ export async function fetchPermissionsViaAppsScript(): Promise<{
   }
 }
 
+async function callAppsScriptAction<T>(
+  payload: Record<string, unknown>,
+  outdatedMessage: string
+): Promise<{ ok: true; data: T } | { ok: false; outdated?: boolean; error: string }> {
+  const scriptUrl = getValidatedAppsScriptUrl();
+  if (!scriptUrl) {
+    return { ok: false, error: 'GOOGLE_APPS_SCRIPT_URL no configurada en Vercel.' };
+  }
+  const secret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+  const res = await fetch(scriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8', Accept: 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      ...(secret ? { token: secret } : {})
+    }),
+    redirect: 'follow'
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    return { ok: false, error: `Apps Script respondió con estado ${res.status}.` };
+  }
+  try {
+    const data = JSON.parse(text.trim()) as { ok?: boolean; error?: string } & T;
+    if (!data.ok) {
+      const isOutdated =
+        typeof data.error === 'string' &&
+        data.error.toLowerCase().includes('no soportada');
+      return {
+        ok: false,
+        outdated: isOutdated,
+        error: isOutdated ? outdatedMessage : data.error || 'Apps Script rechazó la solicitud.'
+      };
+    }
+    return { ok: true, data };
+  } catch {
+    return { ok: false, error: 'El Apps Script no devolvió JSON válido. Verifica la última implementación.' };
+  }
+}
+
+export async function fetchSalidasViaAppsScript() {
+  return callAppsScriptAction<{ salidas?: Record<string, unknown>[]; updatedAt?: string }>(
+    { action: 'salidas' },
+    'Tu Google Apps Script (Code.gs) está desactualizado y no incluye sincronización de Salidas. Pega la versión más reciente de scripts/Code.gs y crea una "Nueva versión" en Gestionar implementaciones.'
+  );
+}
+
+export async function saveSalidasViaAppsScript(salidas: Record<string, unknown>[]) {
+  return callAppsScriptAction<{
+    salidas?: Record<string, unknown>[];
+    savedCount?: number;
+    updatedCount?: number;
+    updatedAt?: string;
+  }>(
+    { action: 'save_salidas', salidas },
+    'Tu Google Apps Script (Code.gs) está desactualizado y no permite guardar Salidas. Pega la versión más reciente de scripts/Code.gs y crea una "Nueva versión" en Gestionar implementaciones.'
+  );
+}
+
+export async function fetchTasksViaAppsScript() {
+  return callAppsScriptAction<{ tasks?: Record<string, unknown>[]; updatedAt?: string }>(
+    { action: 'tasks' },
+    'Tu Google Apps Script (Code.gs) está desactualizado y no incluye sincronización de Tareas. Pega la versión más reciente de scripts/Code.gs y crea una "Nueva versión" en Gestionar implementaciones.'
+  );
+}
+
+export async function saveTasksViaAppsScript(tasks: Record<string, unknown>[]) {
+  return callAppsScriptAction<{
+    tasks?: Record<string, unknown>[];
+    savedCount?: number;
+    updatedCount?: number;
+    updatedAt?: string;
+  }>(
+    { action: 'save_tasks', tasks },
+    'Tu Google Apps Script (Code.gs) está desactualizado y no permite guardar Tareas. Pega la versión más reciente de scripts/Code.gs y crea una "Nueva versión" en Gestionar implementaciones.'
+  );
+}
+
 let ephemeralSessionKey: string | null = null;
 function getSessionSigningKey(): string {
   const envKey = (

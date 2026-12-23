@@ -54,7 +54,9 @@ import {
 import {
   syncCatalogsFromServerApi,
   fetchPermissionsFromServer,
-  savePermissionsToServer
+  savePermissionsToServer,
+  syncSalidasWithServerApi,
+  syncTasksWithServerApi
 } from './services/catalogSync';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { Sidebar } from './components/Sidebar';
@@ -389,7 +391,7 @@ export default function App() {
     };
   }, [isOnline, handleRefreshCatalogs]);
 
-  // Execute Full Sync with Google Sheets
+  // Execute Full Sync with Google Sheets (prefers Vercel serverless /api/* -> Apps Script, zero popup)
   const handleFullSync = useCallback(
     async (interactive: boolean = false) => {
       if (!isOnline) {
@@ -399,29 +401,74 @@ export default function App() {
         return;
       }
 
-      let token = await getAccessToken();
-      if (!token && interactive) {
-        try {
-          const authRes = await googleSignIn();
-          token = authRes?.accessToken || null;
-          if (token) setHasGoogleToken(true);
-        } catch (e: any) {
-          if (
-            e?.code !== 'auth/cancelled-popup-request' &&
-            e?.code !== 'auth/popup-closed-by-user'
-          ) {
-            console.warn('Google Sign in was skipped during sync:', e);
+      setIsSyncing(true);
+      setSyncProgressMessage('Sincronizando con BD Tareas Mtto V2...');
+
+      try {
+        // 1. Primary path: direct server sync via /api/salidas & /api/tasks (works on Vercel without Google login popup)
+        const [salRes, taskRes] = await Promise.all([
+          syncSalidasWithServerApi(pendingSalidas, sessionToken),
+          syncTasksWithServerApi(pendingTasks, sessionToken)
+        ]);
+
+        const serverConfigured = salRes.configured || taskRes.configured;
+        if (serverConfigured) {
+          await Promise.all([reloadLocalTasks(), reloadLocalSalidas()]);
+
+          if (salRes.ok || taskRes.ok) {
+            const nowIso = new Date().toISOString();
+            setLastSyncTime(nowIso);
+            await setConfig('last_sync_timestamp', nowIso);
+          }
+
+          const pushed = salRes.pushedCount + taskRes.pushedCount;
+          const issues: string[] = [];
+          if (!salRes.ok && salRes.error) issues.push(salRes.error);
+          if (!taskRes.ok && taskRes.error) issues.push(taskRes.error);
+
+          if (issues.length === 0) {
+            const msg =
+              pushed > 0
+                ? `Sincronización con Drive completada (${pushed} enviados, ${salRes.pulledCount} salidas y ${taskRes.pulledCount} tareas al día).`
+                : `Sincronización con Drive completada (${salRes.pulledCount} salidas y ${taskRes.pulledCount} tareas al día).`;
+            setSyncProgressMessage(msg);
+            if (interactive) setToastMessage(msg);
+          } else {
+            const firstErr = issues[0];
+            setSyncProgressMessage(firstErr);
+            if (interactive) setToastMessage(firstErr);
           }
           return;
         }
-      }
 
-      if (!token) return;
+        // 2. Fallback path: client-side Firebase Google OAuth (only when /api/* is not configured)
+        let token = await getAccessToken();
+        if (!token && interactive) {
+          try {
+            const authRes = await googleSignIn();
+            token = authRes?.accessToken || null;
+            if (token) setHasGoogleToken(true);
+          } catch (e: any) {
+            const msg =
+              e?.code === 'auth/unauthorized-domain'
+                ? 'Dominio no autorizado en Firebase Auth. Configura GOOGLE_APPS_SCRIPT_URL y actualiza scripts/Code.gs.'
+                : e?.message || 'No se pudo conectar con Google Drive.';
+            setSyncProgressMessage(msg);
+            setToastMessage(msg);
+            return;
+          }
+        }
 
-      setIsSyncing(true);
-      setSyncProgressMessage('Verificando archivo BD Tareas Mtto V2...');
+        if (!token) {
+          if (interactive) {
+            const msg = 'No se completó la conexión con Google Drive.';
+            setSyncProgressMessage(msg);
+            setToastMessage(msg);
+          }
+          return;
+        }
 
-      try {
+        setSyncProgressMessage('Verificando archivo BD Tareas Mtto V2...');
         let sheetId = spreadsheetInfo?.id;
         if (!sheetId) {
           const search = await findMaintenanceSpreadsheet(token);
@@ -481,15 +528,15 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [isOnline, spreadsheetInfo, reloadLocalTasks, reloadLocalSalidas]
+    [isOnline, spreadsheetInfo, pendingSalidas, pendingTasks, sessionToken, reloadLocalTasks, reloadLocalSalidas]
   );
 
   // Auto-sync when transitioning online with pending items
   useEffect(() => {
-    if (isOnline && totalPendingCount > 0 && hasGoogleToken && !isSyncing) {
+    if (isOnline && totalPendingCount > 0 && (hasGoogleToken || sessionToken) && !isSyncing) {
       handleFullSync(false);
     }
-  }, [isOnline, totalPendingCount, hasGoogleToken, isSyncing, handleFullSync]);
+  }, [isOnline, totalPendingCount, hasGoogleToken, sessionToken, isSyncing, handleFullSync]);
 
   // Connect Google account manually
   const handleConnectGoogle = async () => {
@@ -538,6 +585,16 @@ export default function App() {
     await saveTask(task);
     await reloadLocalTasks();
 
+    if (isOnline && sessionToken) {
+      const serverRes = await syncTasksWithServerApi([task], sessionToken);
+      if (serverRes.ok) {
+        await reloadLocalTasks();
+        setEditingTask(null);
+        setToastMessage(`Tarea ${task.id} (${task.equipo}) guardada y sincronizada.`);
+        return;
+      }
+    }
+
     if (isOnline && spreadsheetInfo?.id) {
       const token = await getAccessToken();
       if (token) {
@@ -581,6 +638,14 @@ export default function App() {
     if (selectedTask?.id === task.id) setSelectedTask(updated);
     await reloadLocalTasks();
 
+    if (isOnline && sessionToken) {
+      const serverRes = await syncTasksWithServerApi([updated], sessionToken);
+      if (serverRes.ok) {
+        await reloadLocalTasks();
+        return;
+      }
+    }
+
     if (isOnline && hasGoogleToken && spreadsheetInfo?.id) {
       const token = await getAccessToken();
       if (token) {
@@ -597,10 +662,18 @@ export default function App() {
     }
   };
 
-  // Save Salida
+  // Save Salida (auto-syncs via /api/salidas on Vercel when online)
   const handleSaveSalida = async (salida: SalidaMtto) => {
     await saveSalida(salida);
     await reloadLocalSalidas();
+
+    if (isOnline && sessionToken) {
+      const serverRes = await syncSalidasWithServerApi([salida], sessionToken);
+      if (serverRes.ok) {
+        await reloadLocalSalidas();
+        return;
+      }
+    }
 
     if (isOnline && spreadsheetInfo?.id) {
       const token = await getAccessToken();
@@ -628,6 +701,14 @@ export default function App() {
     };
     await saveSalida(updated);
     await reloadLocalSalidas();
+
+    if (isOnline && sessionToken) {
+      const serverRes = await syncSalidasWithServerApi([updated], sessionToken);
+      if (serverRes.ok) {
+        await reloadLocalSalidas();
+        return;
+      }
+    }
 
     if (isOnline && spreadsheetInfo?.id) {
       const token = await getAccessToken();

@@ -7,6 +7,8 @@ import healthHandler from './api/health.js';
 import catalogsHandler from './api/catalogs.js';
 import permissionsHandler from './api/permissions.js';
 import loginHandler from './api/auth/login.js';
+import salidasHandler from './api/salidas.js';
+import tasksHandler from './api/tasks.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +20,7 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  app.use('/api', express.json({ limit: '100kb' }));
+  app.use('/api', express.json({ limit: '512kb' }));
 
   // Return JSON (not Express HTML) on malformed JSON request bodies
   app.use('/api', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
@@ -43,6 +45,14 @@ async function startServer() {
 
   app.all('/api/auth/login', async (req, res) => {
     await loginHandler(req, res);
+  });
+
+  app.all('/api/salidas', async (req, res) => {
+    await salidasHandler(req, res);
+  });
+
+  app.all('/api/tasks', async (req, res) => {
+    await tasksHandler(req, res);
   });
 
   // Never let unknown /api/* paths fall through to the SPA index.html

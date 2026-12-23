@@ -1,6 +1,8 @@
 import {
   ArticuloItem,
   EquipoMantenimiento,
+  MaintenanceTask,
+  SalidaMtto,
   UserCredential,
   UserPermissionsMap
 } from '../types';
@@ -12,6 +14,10 @@ import {
   saveEquiposDias,
   savePermissionsMap,
   saveDirectoryUsers,
+  getAllSalidas,
+  replaceAllSalidasFromSync,
+  getAllTasks,
+  replaceAllTasksFromSync,
   setConfig
 } from './db';
 
@@ -288,5 +294,260 @@ export async function tryServerLogin(
     return { status: 'unavailable' };
   } catch {
     return { status: 'unavailable' };
+  }
+}
+
+export interface ServerEntitySyncResult {
+  ok: boolean;
+  configured: boolean;
+  outdated?: boolean;
+  needsRelogin?: boolean;
+  pushedCount: number;
+  pulledCount: number;
+  error?: string;
+}
+
+async function mergeSalidasFromServer(serverSalidas: SalidaMtto[], pushedIds: Set<string>) {
+  const local = await getAllSalidas();
+  const seen = new Set<string>();
+  const merged: SalidaMtto[] = [];
+
+  for (const s of serverSalidas) {
+    const key = (s.idSalidas || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ ...s, syncStatus: 'synced' });
+  }
+
+  // Keep any unsent local items that were not part of this push
+  for (const loc of local) {
+    const key = (loc.idSalidas || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    if (!pushedIds.has(loc.idSalidas) && loc.syncStatus !== 'synced') {
+      merged.push(loc);
+      seen.add(key);
+    }
+  }
+
+  await replaceAllSalidasFromSync(merged);
+}
+
+async function mergeTasksFromServer(serverTasks: MaintenanceTask[], pushedIds: Set<string>) {
+  const local = await getAllTasks();
+  const seen = new Set<string>();
+  const merged: MaintenanceTask[] = [];
+
+  for (const t of serverTasks) {
+    const key = (t.id || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ ...t, syncStatus: 'synced' });
+  }
+
+  for (const loc of local) {
+    const key = (loc.id || '').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    if (!pushedIds.has(loc.id) && loc.syncStatus !== 'synced') {
+      merged.push(loc);
+      seen.add(key);
+    }
+  }
+
+  await replaceAllTasksFromSync(merged);
+}
+
+export async function syncSalidasWithServerApi(
+  pendingSalidas: SalidaMtto[],
+  sessionToken: string | null
+): Promise<ServerEntitySyncResult> {
+  try {
+    if (pendingSalidas.length > 0 && !sessionToken) {
+      // Still pull fresh rows from sheet without dropping local pending items
+      const getRes = await fetch('/api/salidas', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      const ct = getRes.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const getData = await getRes.json();
+        if (getRes.ok && getData?.ok && Array.isArray(getData.salidas)) {
+          await mergeSalidasFromServer(getData.salidas as SalidaMtto[], new Set());
+        } else if (getData?.configured === false) {
+          return { ok: false, configured: false, pushedCount: 0, pulledCount: 0 };
+        } else if (getData?.outdated) {
+          return {
+            ok: false,
+            configured: true,
+            outdated: true,
+            pushedCount: 0,
+            pulledCount: 0,
+            error: getData.error
+          };
+        }
+      }
+      return {
+        ok: false,
+        configured: true,
+        needsRelogin: true,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: 'Cierra sesión y vuelve a ingresar para subir tus salidas pendientes a Drive.'
+      };
+    }
+
+    const isPush = pendingSalidas.length > 0;
+    const res = await fetch('/api/salidas', {
+      method: isPush ? 'POST' : 'GET',
+      headers: isPush
+        ? {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${sessionToken}`
+          }
+        : { Accept: 'application/json' },
+      cache: 'no-store',
+      body: isPush ? JSON.stringify({ salidas: pendingSalidas }) : undefined
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        configured: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: `Endpoint /api/salidas no devolvió JSON (HTTP ${res.status}).`
+      };
+    }
+
+    const data = await res.json();
+    if (data?.configured === false) {
+      return { ok: false, configured: false, pushedCount: 0, pulledCount: 0, error: data.error };
+    }
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        configured: true,
+        outdated: Boolean(data?.outdated),
+        needsRelogin: res.status === 401,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: data?.error || 'No se pudieron sincronizar las salidas con Drive.'
+      };
+    }
+
+    const serverSalidas = Array.isArray(data.salidas) ? (data.salidas as SalidaMtto[]) : [];
+    await mergeSalidasFromServer(
+      serverSalidas,
+      new Set(isPush ? pendingSalidas.map((s) => s.idSalidas) : [])
+    );
+    return {
+      ok: true,
+      configured: true,
+      pushedCount: isPush ? (data.savedCount || 0) + (data.updatedCount || 0) || pendingSalidas.length : 0,
+      pulledCount: serverSalidas.length
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      pushedCount: 0,
+      pulledCount: 0,
+      error: err instanceof Error ? err.message : 'Error de red al sincronizar salidas.'
+    };
+  }
+}
+
+export async function syncTasksWithServerApi(
+  pendingTasks: MaintenanceTask[],
+  sessionToken: string | null
+): Promise<ServerEntitySyncResult> {
+  try {
+    if (pendingTasks.length > 0 && !sessionToken) {
+      const getRes = await fetch('/api/tasks', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      const ct = getRes.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const getData = await getRes.json();
+        if (getRes.ok && getData?.ok && Array.isArray(getData.tasks)) {
+          await mergeTasksFromServer(getData.tasks as MaintenanceTask[], new Set());
+        } else if (getData?.configured === false) {
+          return { ok: false, configured: false, pushedCount: 0, pulledCount: 0 };
+        }
+      }
+      return {
+        ok: false,
+        configured: true,
+        needsRelogin: true,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: 'Cierra sesión y vuelve a ingresar para subir tus tareas pendientes a Drive.'
+      };
+    }
+
+    const isPush = pendingTasks.length > 0;
+    const res = await fetch('/api/tasks', {
+      method: isPush ? 'POST' : 'GET',
+      headers: isPush
+        ? {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${sessionToken}`
+          }
+        : { Accept: 'application/json' },
+      cache: 'no-store',
+      body: isPush ? JSON.stringify({ tasks: pendingTasks }) : undefined
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        configured: false,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: `Endpoint /api/tasks no devolvió JSON (HTTP ${res.status}).`
+      };
+    }
+
+    const data = await res.json();
+    if (data?.configured === false) {
+      return { ok: false, configured: false, pushedCount: 0, pulledCount: 0, error: data.error };
+    }
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        configured: true,
+        outdated: Boolean(data?.outdated),
+        needsRelogin: res.status === 401,
+        pushedCount: 0,
+        pulledCount: 0,
+        error: data?.error || 'No se pudieron sincronizar las tareas con Drive.'
+      };
+    }
+
+    const serverTasks = Array.isArray(data.tasks) ? (data.tasks as MaintenanceTask[]) : [];
+    await mergeTasksFromServer(
+      serverTasks,
+      new Set(isPush ? pendingTasks.map((t) => t.id) : [])
+    );
+    return {
+      ok: true,
+      configured: true,
+      pushedCount: isPush ? (data.savedCount || 0) + (data.updatedCount || 0) || pendingTasks.length : 0,
+      pulledCount: serverTasks.length
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      pushedCount: 0,
+      pulledCount: 0,
+      error: err instanceof Error ? err.message : 'Error de red al sincronizar tareas.'
+    };
   }
 }
