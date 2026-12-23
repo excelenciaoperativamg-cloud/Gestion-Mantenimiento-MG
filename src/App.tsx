@@ -137,11 +137,14 @@ export default function App() {
 
   // Guard activeModule against unauthorized access
   useEffect(() => {
-    if (!currentUser) return;
-    if (activeModule === 'permisos' && !isAdmin) {
-      setActiveModule(effectivePermissions.tareas ? 'tareas' : 'tareas');
-    } else if (activeModule === 'salidas' && !isAdmin && !effectivePermissions.salidas) {
-      setActiveModule('tareas');
+    if (!currentUser || isAdmin) return;
+    if (activeModule === 'permisos') {
+      if (effectivePermissions.tareas) setActiveModule('tareas');
+      else if (effectivePermissions.salidas) setActiveModule('salidas');
+    } else if (activeModule === 'tareas' && !effectivePermissions.tareas) {
+      if (effectivePermissions.salidas) setActiveModule('salidas');
+    } else if (activeModule === 'salidas' && !effectivePermissions.salidas) {
+      if (effectivePermissions.tareas) setActiveModule('tareas');
     }
   }, [currentUser, isAdmin, activeModule, effectivePermissions.salidas, effectivePermissions.tareas]);
 
@@ -737,7 +740,15 @@ export default function App() {
     setCurrentUser(user);
     setSessionToken(token || null);
     setSelectedSedeFilter((user.sede || 'MG').toUpperCase());
-    setActiveModule('tareas');
+    const userIsAdmin = checkIsAdmin(user);
+    const userPerms = resolveEffectivePermissions(user, permissionsMap);
+    setActiveModule(
+      userIsAdmin || userPerms.tareas
+        ? 'tareas'
+        : userPerms.salidas
+        ? 'salidas'
+        : 'tareas'
+    );
     setEditingTask(null);
     await setConfig('session_user', user);
 
@@ -862,7 +873,7 @@ export default function App() {
                 <span className="font-semibold truncate">{toastMessage}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {activeModule === 'tareas' && (
+                {activeModule === 'tareas' && (isAdmin || effectivePermissions.tareas) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -887,7 +898,7 @@ export default function App() {
             </div>
           )}
 
-          {activeModule === 'tareas' ? (
+          {activeModule === 'tareas' && (isAdmin || effectivePermissions.tareas) ? (
             <>
               {/* Dark Navy Module Banner */}
               <div className="rounded-2xl bg-[#0a2958] text-white px-6 py-6 sm:px-8 sm:py-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1033,6 +1044,18 @@ export default function App() {
               onResetDefaults={handleResetPermissions}
               onRefreshPermissions={() => handleRefreshCatalogs(true)}
             />
+          ) : !isAdmin && !effectivePermissions.tareas && !effectivePermissions.salidas ? (
+            <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center max-w-lg mx-auto mt-10">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-4">
+                <Wrench className="w-6 h-6" />
+              </div>
+              <h2 className="text-lg font-bold text-slate-900">
+                Sin módulos habilitados
+              </h2>
+              <p className="text-sm text-slate-500 mt-1.5">
+                Tu usuario no tiene acceso activo a Tareas Mtto ni a Salidas Mtto. Contacta al Administrador para habilitar los permisos.
+              </p>
+            </div>
           ) : null}
         </main>
       </div>
