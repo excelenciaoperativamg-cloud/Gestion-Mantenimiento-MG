@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Wrench,
   RefreshCw,
@@ -119,6 +119,7 @@ export default function App() {
   // Sync State
   const [isSyncDrawerOpen, setIsSyncDrawerOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const isSyncingRef = useRef(false);
   const [syncProgressMessage, setSyncProgressMessage] = useState<string>('');
   const [lastSyncTime, setLastSyncTime] = useState<string>('');
   const [spreadsheetInfo, setSpreadsheetInfo] = useState<GoogleSheetFileInfo | null>(null);
@@ -404,6 +405,8 @@ export default function App() {
         return;
       }
 
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
       setIsSyncing(true);
       setSyncProgressMessage('Sincronizando con BD Tareas Mtto V2...');
 
@@ -528,18 +531,49 @@ export default function App() {
           setToastMessage(errMsg);
         }
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
       }
     },
     [isOnline, spreadsheetInfo, pendingSalidas, pendingTasks, sessionToken, reloadLocalTasks, reloadLocalSalidas]
   );
 
-  // Auto-sync when transitioning online with pending items
+  const handleFullSyncRef = useRef(handleFullSync);
   useEffect(() => {
-    if (isOnline && totalPendingCount > 0 && (hasGoogleToken || sessionToken) && !isSyncing) {
-      handleFullSync(false);
+    handleFullSyncRef.current = handleFullSync;
+  }, [handleFullSync]);
+
+  // Automatic background sync: on login/online, when tab becomes visible, and every 2 minutes
+  useEffect(() => {
+    if (!currentUser || !isOnline) return;
+
+    handleFullSyncRef.current(false);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        handleFullSyncRef.current(false);
+      }
+    }, 2 * 60 * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleFullSyncRef.current(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [currentUser, isOnline]);
+
+  // Immediate auto-push when pending items exist and session becomes ready
+  useEffect(() => {
+    if (isOnline && totalPendingCount > 0 && (hasGoogleToken || sessionToken) && !isSyncingRef.current) {
+      handleFullSyncRef.current(false);
     }
-  }, [isOnline, totalPendingCount, hasGoogleToken, sessionToken, isSyncing, handleFullSync]);
+  }, [isOnline, totalPendingCount, hasGoogleToken, sessionToken]);
 
   // Connect Google account manually
   const handleConnectGoogle = async () => {

@@ -11,7 +11,8 @@ import {
   Users,
   X,
   RefreshCw,
-  Calendar
+  Calendar,
+  Clock
 } from 'lucide-react';
 import {
   SalidaMtto,
@@ -325,11 +326,12 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
 
   const stats = useMemo(() => {
     const todayPrefix = getFixedNow().slice(0, 10);
-    const total = salidas.length;
     const hoy = salidas.filter((s) => (s.fecha || '').startsWith(todayPrefix)).length;
-    const unidades = salidas.reduce((acc, s) => acc + (Number(s.cantidad) || 0), 0);
+    const enProceso = salidas.filter(
+      (s) => (s.estado || 'En proceso').trim().toLowerCase() === 'en proceso'
+    ).length;
     const pendientes = salidas.filter((s) => s.syncStatus !== 'synced').length;
-    return { total, hoy, unidades, pendientes };
+    return { hoy, enProceso, pendientes };
   }, [salidas]);
 
   return (
@@ -377,24 +379,30 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-xl bg-white border border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Total Salidas</p>
-          <p className="text-2xl font-extrabold text-slate-900 tabular-nums mt-1">
-            {stats.total}
-          </p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Registradas Hoy</p>
+            <p className="text-2xl font-extrabold text-[#0a2958] tabular-nums mt-1">
+              {stats.hoy}
+            </p>
+          </div>
+          <Calendar className="w-5 h-5 text-[#0a2958]/70" />
         </div>
-        <div className="p-4 rounded-xl bg-white border border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Registradas Hoy</p>
-          <p className="text-2xl font-extrabold text-[#0a2958] tabular-nums mt-1">
-            {stats.hoy}
-          </p>
-        </div>
-        <div className="p-4 rounded-xl bg-white border border-slate-200">
-          <p className="text-xs font-medium text-slate-500">Total Unidades</p>
-          <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-1">
-            {Number.isInteger(stats.unidades) ? stats.unidades : stats.unidades.toFixed(2)}
-          </p>
+        <div className="p-4 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-medium text-slate-500">En proceso</p>
+            <p
+              className={`text-2xl font-extrabold tabular-nums mt-1 ${
+                stats.enProceso > 0 ? 'text-amber-600' : 'text-slate-400'
+              }`}
+            >
+              {stats.enProceso}
+            </p>
+          </div>
+          <Clock
+            className={`w-5 h-5 ${stats.enProceso > 0 ? 'text-amber-500' : 'text-slate-300'}`}
+          />
         </div>
         <button
           type="button"
@@ -736,6 +744,7 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
             <option value="En proceso">En proceso</option>
             <option value="Entregado">Entregado</option>
             <option value="Devolución">Devolución</option>
+            <option value="Cancelado">Cancelado</option>
           </select>
         </div>
 
@@ -776,6 +785,8 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : currentEstado === 'Devolución'
                       ? 'bg-red-50 text-red-800 border-red-200'
+                      : currentEstado === 'Cancelado'
+                      ? 'bg-slate-100 text-slate-600 border-slate-300'
                       : 'bg-amber-50 text-amber-800 border-amber-200';
                   const isKnownAction = SALIDA_ESTADO_ACCIONES.includes(
                     currentEstado as (typeof SALIDA_ESTADO_ACCIONES)[number]

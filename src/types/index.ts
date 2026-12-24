@@ -327,9 +327,9 @@ export interface ArticuloItem {
   descripcion: string;
 }
 
-export type SalidaEstado = 'En proceso' | 'Entregado' | 'Devolución';
+export type SalidaEstado = 'En proceso' | 'Entregado' | 'Devolución' | 'Cancelado';
 
-export const SALIDA_ESTADO_ACCIONES: SalidaEstado[] = ['Entregado', 'Devolución'];
+export const SALIDA_ESTADO_ACCIONES: SalidaEstado[] = ['Entregado', 'Devolución', 'Cancelado'];
 
 export interface SalidaMtto {
   idSalidas: string;
