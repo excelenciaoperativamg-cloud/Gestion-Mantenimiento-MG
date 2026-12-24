@@ -126,7 +126,8 @@ export default function App() {
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [permissionsMap, setPermissionsMap] = useState<UserPermissionsMap>({});
   const [catalogVersion, setCatalogVersion] = useState(0);
-  const [isRefreshingCatalogs, setIsRefreshingCatalogs] = useState(false);
+  const isRefreshingCatalogsRef = useRef(false);
+  const lastCatalogFetchRef = useRef(0);
   // Kept strictly in React memory (never persisted to localStorage)
   const [sessionToken, setSessionToken] = useState<string | null>(null);
 
@@ -316,7 +317,11 @@ export default function App() {
         return;
       }
 
-      setIsRefreshingCatalogs(true);
+      if (isRefreshingCatalogsRef.current) return;
+      if (!interactive && Date.now() - lastCatalogFetchRef.current < 30 * 1000) return;
+
+      isRefreshingCatalogsRef.current = true;
+      lastCatalogFetchRef.current = Date.now();
       try {
         // 1. Primary path: server-side /api/catalogs (no Google email / OAuth popup)
         const serverResult = await syncCatalogsFromServerApi();
@@ -365,13 +370,13 @@ export default function App() {
           );
         }
       } finally {
-        setIsRefreshingCatalogs(false);
+        isRefreshingCatalogsRef.current = false;
       }
     },
     [isOnline, spreadsheetInfo?.id]
   );
 
-  // Auto-refresh catalogs on startup, reconnect, visibility return, and every 10 minutes
+  // Auto-refresh catalogs & artículos on startup, reconnect, visibility return, and every 2 minutes
   useEffect(() => {
     if (!isOnline) return;
     handleRefreshCatalogs(false);
@@ -380,7 +385,7 @@ export default function App() {
       if (document.visibilityState === 'visible') {
         handleRefreshCatalogs(false);
       }
-    }, 10 * 60 * 1000);
+    }, 2 * 60 * 1000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -394,6 +399,13 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isOnline, handleRefreshCatalogs]);
+
+  // Ensure artículos & catalogs refresh automatically when entering Salidas Mtto
+  useEffect(() => {
+    if (currentUser && isOnline && activeModule === 'salidas') {
+      handleRefreshCatalogs(false);
+    }
+  }, [currentUser, isOnline, activeModule, handleRefreshCatalogs]);
 
   // Execute Full Sync with Google Sheets (prefers Vercel serverless /api/* -> Apps Script, zero popup)
   const handleFullSync = useCallback(
@@ -1079,12 +1091,10 @@ export default function App() {
               salidas={scopedSalidas}
               currentUser={currentUser}
               isSyncing={isSyncing}
-              isRefreshingCatalogs={isRefreshingCatalogs}
               catalogVersion={catalogVersion}
               onSaveSalida={handleSaveSalida}
               onUpdateSalidaEstado={handleUpdateSalidaEstado}
               onDeleteSalida={handleDeleteSalida}
-              onRefreshCatalogs={() => handleRefreshCatalogs(true)}
               onSyncDrive={() => handleFullSync(true)}
               onOpenSyncDrawer={() => setIsSyncDrawerOpen(true)}
             />

@@ -33,12 +33,10 @@ interface SalidasMttoViewProps {
   salidas: SalidaMtto[];
   currentUser: UserCredential;
   isSyncing: boolean;
-  isRefreshingCatalogs: boolean;
   catalogVersion: number;
   onSaveSalida: (salida: SalidaMtto) => Promise<void>;
   onUpdateSalidaEstado: (salida: SalidaMtto, newEstado: string) => Promise<void>;
   onDeleteSalida: (idSalidas: string) => Promise<void>;
-  onRefreshCatalogs: () => void;
   onSyncDrive: () => void;
   onOpenSyncDrawer: () => void;
 }
@@ -126,12 +124,10 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
   salidas,
   currentUser,
   isSyncing,
-  isRefreshingCatalogs,
   catalogVersion,
   onSaveSalida,
   onUpdateSalidaEstado,
   onDeleteSalida,
-  onRefreshCatalogs,
   onSyncDrive,
   onOpenSyncDrawer
 }) => {
@@ -366,15 +362,6 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
                 : 'Sincronizar con Drive'}
             </span>
           </button>
-          <button
-            type="button"
-            onClick={onRefreshCatalogs}
-            disabled={isRefreshingCatalogs || isSyncing}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <RefreshCw className={`w-4 h-4 ${isRefreshingCatalogs || isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isRefreshingCatalogs || isSyncing ? 'Actualizando...' : 'Actualizar catálogos'}</span>
-          </button>
         </div>
       </div>
 
@@ -603,7 +590,7 @@ export const SalidasMttoView: React.FC<SalidasMttoViewProps> = ({
                 placeholder={
                   articulosCatalog.length > 0
                     ? 'Buscar código...'
-                    : 'Escribe o sincroniza códigos...'
+                    : 'Cargando artículos...'
                 }
                 required
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0a2958]"
