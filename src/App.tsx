@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Layers,
+  AlertCircle,
   X
 } from 'lucide-react';
 import {
@@ -724,15 +725,32 @@ export default function App() {
     await saveSalida(salida);
     await reloadLocalSalidas();
 
-    if (isOnline && sessionToken) {
+    if (!isOnline) {
+      return;
+    }
+
+    if (sessionToken) {
       const serverRes = await syncSalidasWithServerApi([salida], sessionToken);
       if (serverRes.ok) {
         await reloadLocalSalidas();
         return;
       }
+      if (serverRes.needsRelogin) {
+        setSessionToken(null);
+      }
+      const errMsg =
+        serverRes.error || 'No se pudo guardar la salida en Drive. Quedó pendiente localmente.';
+      await saveSalida({
+        ...salida,
+        syncStatus: 'sync_error',
+        syncError: errMsg
+      });
+      await reloadLocalSalidas();
+      setToastMessage(errMsg);
+      return;
     }
 
-    if (isOnline && spreadsheetInfo?.id) {
+    if (spreadsheetInfo?.id) {
       const token = await getAccessToken();
       if (token) {
         try {
@@ -741,14 +759,19 @@ export default function App() {
           salida.sheetRowIndex = rowIndex;
           await saveSalida(salida);
           await reloadLocalSalidas();
+          return;
         } catch (err) {
           console.warn('Salida background push queued:', err);
         }
       }
     }
+
+    setToastMessage(
+      'Tu sesión con Drive expiró. Cierra sesión y vuelve a ingresar para subir la salida a Drive.'
+    );
   };
 
-  // Update Salida Estado (Solo Administrador: En proceso -> Entregado / Devolución)
+  // Update Salida Estado (Solo Administrador: En proceso -> Entregado / Devolución / Cancelado)
   const handleUpdateSalidaEstado = async (salida: SalidaMtto, newEstado: string) => {
     if (!isAdmin) {
       setToastMessage('Solo el administrador puede cambiar el estado de una salida.');
@@ -759,20 +782,40 @@ export default function App() {
       ...salida,
       estado: newEstado,
       syncStatus: 'pending_sync',
+      syncError: undefined,
       updatedAt: new Date().toISOString()
     };
     await saveSalida(updated);
     await reloadLocalSalidas();
 
-    if (isOnline && sessionToken) {
+    if (!isOnline) {
+      setToastMessage(`Estado cambiado a "${newEstado}" localmente. Se subirá a Drive al volver la conexión.`);
+      return;
+    }
+
+    if (sessionToken) {
       const serverRes = await syncSalidasWithServerApi([updated], sessionToken);
       if (serverRes.ok) {
         await reloadLocalSalidas();
+        setToastMessage(`Estado actualizado a "${newEstado}" y guardado en Drive.`);
         return;
       }
+      if (serverRes.needsRelogin) {
+        setSessionToken(null);
+      }
+      const errMsg =
+        serverRes.error || 'No se pudo actualizar el estado en Drive.';
+      await saveSalida({
+        ...updated,
+        syncStatus: 'sync_error',
+        syncError: errMsg
+      });
+      await reloadLocalSalidas();
+      setToastMessage(errMsg);
+      return;
     }
 
-    if (isOnline && spreadsheetInfo?.id) {
+    if (spreadsheetInfo?.id) {
       const token = await getAccessToken();
       if (token) {
         try {
@@ -781,11 +824,23 @@ export default function App() {
           updated.sheetRowIndex = rowIndex;
           await saveSalida(updated);
           await reloadLocalSalidas();
+          setToastMessage(`Estado actualizado a "${newEstado}" y guardado en Drive.`);
+          return;
         } catch (err) {
           console.warn('Salida estado background push queued:', err);
         }
       }
     }
+
+    const reloginMsg =
+      'Tu sesión con Drive expiró. Cierra sesión y vuelve a ingresar para guardar el estado en Drive.';
+    await saveSalida({
+      ...updated,
+      syncStatus: 'sync_error',
+      syncError: reloginMsg
+    });
+    await reloadLocalSalidas();
+    setToastMessage(reloginMsg);
   };
 
   // Delete Salida (no se permite eliminar una vez entregada)
@@ -820,7 +875,7 @@ export default function App() {
       // Pull fresh central permissions & catalogs immediately after login
       handleRefreshCatalogs(false);
       setTimeout(() => {
-        handleFullSync(false);
+        handleFullSyncRef.current(false);
       }, 150);
     }
   };
@@ -929,38 +984,80 @@ export default function App() {
         />
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-          {/* Toast Banner */}
-          {toastMessage && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between gap-3 text-xs sm:text-sm">
+          {/* Expired Session Notice (after page reload when in-memory sessionToken is gone) */}
+          {isOnline && !sessionToken && !hasGoogleToken && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs sm:text-sm">
               <div className="flex items-center gap-2 min-w-0">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                <span className="font-semibold truncate">{toastMessage}</span>
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="font-medium">
+                  Tu sesión con Drive expiró al recargar la página. Vuelve a ingresar para guardar cambios en Google Sheets.
+                </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {activeModule === 'tareas' && (isAdmin || effectivePermissions.tareas) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingTask(null);
-                      setToastMessage(null);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Nueva tarea</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setToastMessage(null)}
-                  className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-3 py-1.5 rounded-lg bg-[#0a2958] hover:bg-[#082146] text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Volver a ingresar
+              </button>
             </div>
           )}
+
+          {/* Toast Banner */}
+          {toastMessage && (() => {
+            const lower = toastMessage.toLowerCase();
+            const isWarnToast =
+              lower.includes('expir') ||
+              lower.includes('error') ||
+              lower.includes('no se pudo') ||
+              lower.includes('no se puede') ||
+              lower.includes('solo el administrador') ||
+              lower.includes('sin conexión') ||
+              lower.includes('cierra sesión');
+            return (
+              <div
+                className={`p-4 rounded-xl border flex items-center justify-between gap-3 text-xs sm:text-sm ${
+                  isWarnToast
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {isWarnToast ? (
+                    <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  )}
+                  <span className="font-semibold break-words">{toastMessage}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {!isWarnToast &&
+                    activeModule === 'tareas' &&
+                    (isAdmin || effectivePermissions.tareas) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTask(null);
+                          setToastMessage(null);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Nueva tarea</span>
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setToastMessage(null)}
+                    className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {activeModule === 'tareas' && (isAdmin || effectivePermissions.tareas) ? (
             <>

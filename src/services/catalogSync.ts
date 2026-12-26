@@ -309,6 +309,17 @@ export interface ServerEntitySyncResult {
 
 async function mergeSalidasFromServer(serverSalidas: SalidaMtto[], pushedIds: Set<string>) {
   const local = await getAllSalidas();
+  const pushedKeys = new Set(Array.from(pushedIds, (id) => (id || '').trim().toLowerCase()));
+  const pendingLocalByKey = new Map<string, SalidaMtto>();
+
+  for (const loc of local) {
+    const key = (loc.idSalidas || '').trim().toLowerCase();
+    if (!key) continue;
+    if (!pushedKeys.has(key) && loc.syncStatus !== 'synced') {
+      pendingLocalByKey.set(key, loc);
+    }
+  }
+
   const seen = new Set<string>();
   const merged: SalidaMtto[] = [];
 
@@ -316,14 +327,13 @@ async function mergeSalidasFromServer(serverSalidas: SalidaMtto[], pushedIds: Se
     const key = (s.idSalidas || '').trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    merged.push({ ...s, syncStatus: 'synced' });
+    const pendingOverride = pendingLocalByKey.get(key);
+    merged.push(pendingOverride ? pendingOverride : { ...s, syncStatus: 'synced' });
   }
 
-  // Keep any unsent local items that were not part of this push
-  for (const loc of local) {
-    const key = (loc.idSalidas || '').trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    if (!pushedIds.has(loc.idSalidas) && loc.syncStatus !== 'synced') {
+  // Keep any unsent local items that are not yet on the server
+  for (const [key, loc] of pendingLocalByKey.entries()) {
+    if (!seen.has(key)) {
       merged.push(loc);
       seen.add(key);
     }
@@ -334,6 +344,17 @@ async function mergeSalidasFromServer(serverSalidas: SalidaMtto[], pushedIds: Se
 
 async function mergeTasksFromServer(serverTasks: MaintenanceTask[], pushedIds: Set<string>) {
   const local = await getAllTasks();
+  const pushedKeys = new Set(Array.from(pushedIds, (id) => (id || '').trim().toLowerCase()));
+  const pendingLocalByKey = new Map<string, MaintenanceTask>();
+
+  for (const loc of local) {
+    const key = (loc.id || '').trim().toLowerCase();
+    if (!key) continue;
+    if (!pushedKeys.has(key) && loc.syncStatus !== 'synced') {
+      pendingLocalByKey.set(key, loc);
+    }
+  }
+
   const seen = new Set<string>();
   const merged: MaintenanceTask[] = [];
 
@@ -341,13 +362,12 @@ async function mergeTasksFromServer(serverTasks: MaintenanceTask[], pushedIds: S
     const key = (t.id || '').trim().toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    merged.push({ ...t, syncStatus: 'synced' });
+    const pendingOverride = pendingLocalByKey.get(key);
+    merged.push(pendingOverride ? pendingOverride : { ...t, syncStatus: 'synced' });
   }
 
-  for (const loc of local) {
-    const key = (loc.id || '').trim().toLowerCase();
-    if (!key || seen.has(key)) continue;
-    if (!pushedIds.has(loc.id) && loc.syncStatus !== 'synced') {
+  for (const [key, loc] of pendingLocalByKey.entries()) {
+    if (!seen.has(key)) {
       merged.push(loc);
       seen.add(key);
     }
